@@ -32,7 +32,7 @@ $script:Labels = @{today='今日'; week='近 7 天'; month='本月'; '30days'='�
 [xml]$layout = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
  Title="codex-usage-monitor" Width="370" Height="430" MinWidth="370" MinHeight="130" WindowStyle="None"
- AllowsTransparency="True" Background="Transparent" ResizeMode="NoResize" ShowInTaskbar="True"
+ AllowsTransparency="True" Background="Transparent" ResizeMode="NoResize" ShowInTaskbar="False"
  FontFamily="Segoe UI, Microsoft YaHei UI" Foreground="#F3F6F7" Topmost="True" WindowStartupLocation="Manual">
  <Window.Resources>
   <Style TargetType="Button">
@@ -316,6 +316,7 @@ function Paint-Quota($quota) {
 
 function Show-ConnectionSettings {
     $dialog=New-Object Windows.Window
+    $dialog.ShowInTaskbar=$false
     $dialog.Title='悬浮窗服务地址'; $dialog.Width=430; $dialog.Height=290
     $dialog.ResizeMode='NoResize'; $dialog.WindowStartupLocation='CenterOwner'; $dialog.Owner=$script:Window
     $dialog.Background='#192328'; $dialog.Foreground='#F3F6F7'; $dialog.FontFamily='Microsoft YaHei UI'
@@ -401,6 +402,7 @@ function Show-CollectionSettings {
         if ($actualHash -ne $asset.digest.Substring(7)) { throw '采集服务缓存校验失败，请先检查采集服务更新。' }
     } catch { [void][Windows.MessageBox]::Show('无法读取采集目录，请确认本地采集服务已启动。'+"`n"+$_.Exception.Message,'采集目录'); return }
     $dialog=New-Object Windows.Window
+    $dialog.ShowInTaskbar=$false
     $dialog.Title='统计目录筛选'; $dialog.Width=680; $dialog.Height=550; $dialog.ResizeMode='NoResize'
     $dialog.WindowStartupLocation='CenterOwner'; $dialog.Owner=$script:Window
     $dialog.Background='#192328'; $dialog.Foreground='#F3F6F7'; $dialog.FontFamily='Microsoft YaHei UI'
@@ -564,6 +566,7 @@ function Show-Menu {
 
 function Show-DisplaySettings {
     $dialog=New-Object Windows.Window
+    $dialog.ShowInTaskbar=$false
     $dialog.Title='透明度与刷新'; $dialog.Width=330; $dialog.Height=260
     $dialog.ResizeMode='NoResize'; $dialog.WindowStartupLocation='CenterOwner'; $dialog.Owner=$script:Window
     $dialog.Background='#192328'; $dialog.Foreground='#F3F6F7'; $dialog.FontFamily='Microsoft YaHei UI'
