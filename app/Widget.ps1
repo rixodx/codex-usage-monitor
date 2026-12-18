@@ -17,7 +17,7 @@ if (Test-Path -LiteralPath $identityAssembly) {
     Add-Type -Path (Join-Path $script:Root 'DesktopIdentity.cs')
 }
 $script:DesktopName=[WidgetDesktopIdentity]::GetName()
-$script:Config = @{ baseUrl='http://127.0.0.1:43189'; period='today'; interval=5; opacity=0.96; topmost=$true; compact=$false; left=$null; top=$null; codexExe=''; updateProxy=''; collectionDirectories=$null; collectionHomes=$null }
+$script:Config = @{ period='today'; interval=5; opacity=0.96; topmost=$true; compact=$false; left=$null; top=$null; codexExe=''; collectionDirectories=$null; collectionHomes=$null }
 if (Test-Path -LiteralPath $script:SettingsPath) {
     try {
         $saved = Get-Content -LiteralPath $script:SettingsPath -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -139,7 +139,6 @@ if (-not $SelfTest) {
     $script:Mutex = New-Object System.Threading.Mutex($true, ('Local\CodexUsageFloatingWidget_'+$pathHash), [ref]$createdNew)
     if (-not $createdNew) {
         [IO.File]::WriteAllText($script:ShowFlag,'show')
-        [IO.File]::WriteAllText((Join-Path $script:Root 'backend-update.flag'),'')
         $script:Mutex.Dispose(); exit 0
     }
     [IO.File]::WriteAllText((Join-Path $script:Root 'widget-error.log'),'')
@@ -178,11 +177,11 @@ function Format-Tokens($n) {
     if ($n -ge 1000) { return ($n/1000).ToString('0.0')+'K' }
     return $n.ToString('N0')
 }
-function Open-Dashboard {
+function Open-Dashboard([string]$fragment="") {
     try {
-        $url = [Uri][string]$script:Config.baseUrl
+        $url = [Uri][string]$script:LastState.baseUrl
         if ($url.Scheme -ne 'http' -or -not $url.IsLoopback -or $url.UserInfo) { throw '仅允许本机 HTTP 服务' }
-        Start-Process $url.AbsoluteUri
+        Start-Process ($url.AbsoluteUri+$fragment)
     } catch { [Windows.MessageBox]::Show($_.Exception.Message,'无法打开面板') | Out-Null }
 }
 function Show-Widget {
@@ -248,18 +247,11 @@ function Paint-State {
     } else {
         $script:UI.StatusDot.Fill='#D8AD69'
         $script:UI.StatusLine.Text='等待数据 · 保留上次记录'
-        $script:UI.StatusLine.ToolTip= $(if ($s.error) { $s.error } elseif (-not $samePeriod) { '正在切换时间范围' } else { '采集器未更新，请检查本地服务和 Node.js' })
+        $script:UI.StatusLine.ToolTip= $(if ($s.error) { $s.error } elseif (-not $samePeriod) { '正在切换时间范围' } else { '采集器未更新，请检查本地日志和 Node.js' })
     }
-    if ($s.backend) {
-        if ($s.backend.phase -in @('checking','downloading','verifying','saving','saved','installing','starting') -or ($s.ok -and $s.backend.phase -ne 'ready')) {
-            $script:UI.StatusLine.Text=$s.backend.text
-            $script:UI.StatusLine.ToolTip=$s.backend.text+"`n"+$s.backend.error+"`n"+$s.backend.downloadPath
-        } elseif ($s.ok) {
-            $script:UI.StatusLine.Text='v'+$s.backend.currentVersion+' · '+$script:Labels[$s.period]+' · '+$script:Config.interval+'秒'
-            $script:UI.StatusLine.ToolTip=$s.backend.text+"`n检查时间："+$s.backend.checkedAt+"`n"+$script:UI.StatusLine.ToolTip
-        } else {
-            $script:UI.StatusLine.ToolTip=$script:UI.StatusLine.ToolTip+"`n"+$s.backend.text+"`n"+$s.backend.error
-        }
+    if ($s.ok -and $s.warnings) {
+        $script:UI.StatusDot.Fill='#D8AD69'
+        $script:UI.StatusLine.ToolTip+="`n"+($s.warnings -join "`n")
     }
 }
 
@@ -314,39 +306,6 @@ function Paint-Quota($quota) {
     else { $script:UI.QuotaStatus.Foreground='#91A5AE' }
 }
 
-function Show-ConnectionSettings {
-    $dialog=New-Object Windows.Window
-    $dialog.ShowInTaskbar=$false
-    $dialog.Title='悬浮窗服务地址'; $dialog.Width=430; $dialog.Height=290
-    $dialog.ResizeMode='NoResize'; $dialog.WindowStartupLocation='CenterOwner'; $dialog.Owner=$script:Window
-    $dialog.Background='#192328'; $dialog.Foreground='#F3F6F7'; $dialog.FontFamily='Microsoft YaHei UI'
-    $panel=New-Object Windows.Controls.StackPanel; $panel.Margin='20'; $dialog.Content=$panel
-    $label=New-Object Windows.Controls.TextBlock; $label.Text='本地 codex-usage 服务地址'; $label.Margin='0,0,0,10'; [void]$panel.Children.Add($label)
-    $field=New-Object Windows.Controls.TextBox; $field.Text=$script:Config.baseUrl; $field.Padding='6'; [void]$panel.Children.Add($field)
-    $hint=New-Object Windows.Controls.TextBlock; $hint.Text='只接受本机 HTTP 地址；默认端口 43189'; $hint.Margin='0,10,0,10'; $hint.FontSize=11; [void]$panel.Children.Add($hint)
-    $proxyLabel=New-Object Windows.Controls.TextBlock; $proxyLabel.Text='GitHub 更新代理（可留空）'; $proxyLabel.Margin='0,3,0,6'; [void]$panel.Children.Add($proxyLabel)
-    $proxyField=New-Object Windows.Controls.TextBox; $proxyField.Text=$script:Config.updateProxy; $proxyField.Padding='6'; $proxyField.Margin='0,0,0,10'; [void]$panel.Children.Add($proxyField)
-    $save=New-Object Windows.Controls.Button; $save.Content='保存并连接'; $save.Padding='8'; [void]$panel.Children.Add($save)
-    $script:ConnectionField=$field; $script:ConnectionDialog=$dialog
-    $script:ProxyField=$proxyField
-    $save.Add_Click({
-        try {
-            $uri=[Uri]$script:ConnectionField.Text.Trim()
-            if ($uri.Scheme -ne 'http' -or @('127.0.0.1','localhost','[::1]') -notcontains $uri.Host -or $uri.UserInfo -or $uri.Query -or $uri.Fragment -or $uri.AbsolutePath -ne '/') { throw '请输入本机 HTTP 地址，例如 http://127.0.0.1:43189' }
-            $script:Config.baseUrl=$uri.GetLeftPart([UriPartial]::Authority)
-            $proxyText=$script:ProxyField.Text.Trim()
-            if ($proxyText) {
-                $proxyUri=[Uri]$proxyText
-                if ($proxyUri.Scheme -ne 'http' -or $proxyUri.UserInfo -or $proxyUri.Query -or $proxyUri.Fragment -or $proxyUri.AbsolutePath -ne '/') { throw '更新代理请输入 http://主机:端口，不要填写账号密码。' }
-            }
-            $script:Config.updateProxy=$proxyText
-            Save-Settings; Request-Refresh; $script:ConnectionDialog.Close()
-            [IO.File]::WriteAllText((Join-Path $script:Root 'backend-update.flag'),'')
-        } catch { [Windows.MessageBox]::Show($_.Exception.Message,'地址无效') | Out-Null }
-    })
-    [void]$dialog.ShowDialog()
-}
-
 function Resolve-CollectionHome([string]$path) {
     if (-not $path.Trim()) { throw '请选择 Codex 记录目录。' }
     $folder=Get-Item -LiteralPath $path.Trim() -ErrorAction Stop
@@ -356,20 +315,6 @@ function Resolve-CollectionHome([string]$path) {
         throw '请选择包含 sessions 或 archived_sessions 的 Codex Home 目录，不是项目目录或 sessions 子目录。'
     }
     return $folder.FullName.TrimEnd('\')
-}
-function Start-CollectionCommand([string]$arguments) {
-    $info=New-Object Diagnostics.ProcessStartInfo
-    $info.FileName=$script:CollectionServiceExe; $info.Arguments=$arguments
-    $info.WorkingDirectory=$script:Root; $info.UseShellExecute=$false; $info.CreateNoWindow=$true
-    $info.RedirectStandardOutput=$true; $info.RedirectStandardError=$true
-    $info.StandardOutputEncoding=New-Object Text.UTF8Encoding($false)
-    $info.StandardErrorEncoding=New-Object Text.UTF8Encoding($false)
-    $info.EnvironmentVariables['CODEX_USAGE_HOME']=$script:CollectionServiceHome
-    if ($script:CollectionPrimary) { $info.EnvironmentVariables['CODEX_HOME']=$script:CollectionPrimary }
-    $script:CollectionProcess=[Diagnostics.Process]::Start($info)
-    $script:CollectionOutput=$script:CollectionProcess.StandardOutput.ReadToEndAsync()
-    $script:CollectionError=$script:CollectionProcess.StandardError.ReadToEndAsync()
-    $script:CollectionStarted=[DateTime]::UtcNow
 }
 function Add-CollectionRow([string]$path,[bool]$enabled) {
     foreach ($row in $script:CollectionList.Items) {
@@ -384,23 +329,7 @@ function Add-CollectionRow([string]$path,[bool]$enabled) {
     $script:CollectionList.SelectedItem=$row
 }
 function Show-CollectionSettings {
-    try {
-        $uri=[Uri]$script:Config.baseUrl
-        if ($uri.Scheme -ne 'http' -or @('127.0.0.1','localhost','[::1]') -notcontains $uri.Host -or $uri.UserInfo -or $uri.Query -or $uri.Fragment -or $uri.AbsolutePath -ne '/') { throw '请先配置有效的本地服务地址。' }
-        $status=Invoke-RestMethod -Uri ($uri.GetLeftPart([UriPartial]::Authority)+'/api/v1/status') -TimeoutSec 3
-        $script:CollectionServiceHome=Split-Path -Parent ([string]$status.status.database_path)
-        if (-not [IO.Path]::IsPathRooted($script:CollectionServiceHome)) { throw '无法确定采集服务配置目录。' }
-        $manifest=Get-Content -LiteralPath (Join-Path $script:Root '.runtime\release.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-        if ($manifest.tag_name -notmatch '^v?\d+\.\d+\.\d+$') { throw '采集服务缓存版本无效。' }
-        $asset=$manifest.assets | Where-Object { $_.name -match '^codex-usage-windows-(amd64|arm64)\.exe$' } | Select-Object -First 1
-        if ($null -eq $asset -or $asset.digest -notmatch '^sha256:[a-f0-9]{64}$') { throw '采集服务缓存缺少校验信息。' }
-        $script:CollectionServiceExe=Join-Path (Join-Path $script:Root ('.runtime\'+$manifest.tag_name)) $asset.name
-        $hashStream=[IO.File]::OpenRead($script:CollectionServiceExe)
-        $sha256=[Security.Cryptography.SHA256]::Create()
-        try { $actualHash=[BitConverter]::ToString($sha256.ComputeHash($hashStream)).Replace('-','').ToLowerInvariant() }
-        finally { $hashStream.Dispose(); $sha256.Dispose() }
-        if ($actualHash -ne $asset.digest.Substring(7)) { throw '采集服务缓存校验失败，请先检查采集服务更新。' }
-    } catch { [void][Windows.MessageBox]::Show('无法读取采集目录，请确认本地采集服务已启动。'+"`n"+$_.Exception.Message,'采集目录'); return }
+    $defaultHome=if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
     $dialog=New-Object Windows.Window
     $dialog.ShowInTaskbar=$false
     $dialog.Title='统计目录筛选'; $dialog.Width=680; $dialog.Height=550; $dialog.ResizeMode='NoResize'
@@ -414,9 +343,9 @@ function Show-CollectionSettings {
     $list.SetValue([Windows.Controls.ScrollViewer]::HorizontalScrollBarVisibilityProperty,[Windows.Controls.ScrollBarVisibility]::Auto)
     [void]$panel.Children.Add($list)
     $script:CollectionList=$list
-    $known=@($status.configured_homes | Where-Object { $_ -notlike '*\.codex-usage-paused-home' })
-    $enabled=$known
+    $known=@($defaultHome)
     if ($null -ne $script:Config.collectionDirectories) { $known=@($script:Config.collectionDirectories) }
+    $enabled=$known
     if ($null -ne $script:Config.collectionHomes) { $enabled=@($script:Config.collectionHomes) }
     foreach ($path in $known) { Add-CollectionRow $path ($enabled -contains $path) }
     $remove=New-Object Windows.Controls.Button; $remove.Content='删除所选目录'; $remove.Padding='6'; $remove.Margin='0,8,0,8'; [void]$panel.Children.Add($remove)
@@ -433,8 +362,6 @@ function Show-CollectionSettings {
     $save=New-Object Windows.Controls.Button; $save.Content='保存并应用'; $save.Padding='8'; [void]$panel.Children.Add($save)
     $script:CollectionField=$field; $script:CollectionMessage=$message
     $script:CollectionAdd=$add; $script:CollectionBrowse=$browse; $script:CollectionDialog=$dialog; $script:CollectionSave=$save
-    $script:CollectionControls=@($field,$add,$browse,$remove,$save,$list)
-    $script:CollectionPhase=''; $script:CollectionProcess=$null
     $browse.Add_Click({
         $picker=New-Object System.Windows.Forms.FolderBrowserDialog
         $picker.Description='选择包含 sessions 的 Codex Home 目录'; $picker.ShowNewFolderButton=$false
@@ -456,55 +383,10 @@ function Show-CollectionSettings {
             $selected=@($script:CollectionList.Items | Where-Object { $_.Content.IsChecked } | ForEach-Object { [string]$_.Tag })
             $script:Config.collectionDirectories=$all; $script:Config.collectionHomes=$selected
             Save-Settings; Paint-State
-            [IO.File]::WriteAllText((Join-Path $script:Root 'backend-update.flag'),'')
             Request-Refresh
-            $script:CollectionPhase='applying'; $script:CollectionStarted=[DateTime]::UtcNow
-            foreach ($control in $script:CollectionControls) { $control.IsEnabled=$false }
-            $script:CollectionMessage.Text='统计筛选已保存，正在同步采集目录…'; $script:CollectionTimer.Start()
+            $script:CollectionDialog.Close()
         } catch { $script:CollectionMessage.Text=$_.Exception.Message }
     })
-    $script:CollectionTimer=New-Object Windows.Threading.DispatcherTimer
-    $script:CollectionTimer.Interval=[TimeSpan]::FromMilliseconds(500)
-    $script:CollectionTimer.Add_Tick({
-        try {
-            if ($script:CollectionPhase -eq 'applying') {
-                if (([DateTime]::UtcNow-$script:CollectionStarted).TotalSeconds -gt 120) { throw '目录选择已保存，但应用超时。请检查采集服务状态后重试。' }
-                try { $current=Invoke-RestMethod -Uri ($script:Config.baseUrl+'/api/v1/status') -TimeoutSec 1 } catch { return }
-                $wanted=@($script:Config.collectionDirectories | ForEach-Object { $_.ToLowerInvariant() } | Sort-Object)
-                $actual=@($current.configured_homes | Where-Object { $_ -notlike '*\.codex-usage-paused-home' } | ForEach-Object { $_.ToLowerInvariant() } | Sort-Object)
-                if (($wanted -join '|') -ne ($actual -join '|')) { return }
-                if (-not $wanted.Count) {
-                    $script:CollectionMessage.Text='列表中没有采集目录。统计显示 0，历史数据保留。'
-                    $script:CollectionTimer.Stop(); $script:CollectionPhase=''
-                    foreach ($control in $script:CollectionControls) { $control.IsEnabled=$true }
-                    Request-Refresh; return
-                }
-                $script:CollectionPrimary=[string]$script:Config.collectionDirectories[0]
-                Start-CollectionCommand 'scan'; $script:CollectionPhase='scanning'
-                $script:CollectionMessage.Text='筛选已生效，正在补扫列表中的全部目录…'; return
-            }
-            if (-not $script:CollectionProcess.HasExited) {
-                if (([DateTime]::UtcNow-$script:CollectionStarted).TotalSeconds -gt 120) { $script:CollectionProcess.Kill(); throw '扫描超时，目录选择已保存。' }
-                return
-            }
-            if (-not $script:CollectionOutput.IsCompleted -or -not $script:CollectionError.IsCompleted) { return }
-            $exitCode=$script:CollectionProcess.ExitCode
-            $output=$script:CollectionOutput.Result; $errorText=$script:CollectionError.Result
-            $script:CollectionProcess.Dispose(); $script:CollectionProcess=$null
-            if ($exitCode -ne 0) { throw ($errorText+$output) }
-            $script:CollectionMessage.Text='已应用。'+$output.Trim(); Request-Refresh
-            $script:CollectionTimer.Stop(); $script:CollectionPhase=''
-            foreach ($control in $script:CollectionControls) { $control.IsEnabled=$true }
-        } catch {
-            $script:CollectionTimer.Stop(); $script:CollectionMessage.Text=$_.Exception.Message; $script:CollectionPhase=''
-            foreach ($control in $script:CollectionControls) { $control.IsEnabled=$true }
-            if ($script:CollectionProcess) { $script:CollectionProcess.Dispose(); $script:CollectionProcess=$null }
-        }
-    })
-    $dialog.Add_Closing({ param($sender,$eventArgs)
-        if ($script:CollectionProcess -or $script:CollectionPhase -eq 'applying') { $eventArgs.Cancel=$true; $script:CollectionMessage.Text='操作进行中，请等待完成后关闭。' }
-    })
-    $dialog.Add_Closed({ $script:CollectionTimer.Stop() })
     [void]$dialog.ShowDialog()
 }
 
@@ -523,11 +405,9 @@ function Add-MenuItem($parent,$header,$action,$value,$checked=$false) {
                 'compact' { $script:Config.compact=-not $script:Config.compact; Apply-View; Save-Settings }
                 'refresh' { Request-Refresh }
                 'web' { Open-Dashboard }
-                'pricing' { Open-Dashboard; [void][Windows.MessageBox]::Show('在完整面板中点击「模型定价」即可编辑。悬浮窗会自动使用更新后的价格。','模型定价', 'OK', 'Information') }
-                'connection' { Show-ConnectionSettings }
+                'pricing' { Open-Dashboard '#prices' }
                 'collectionHomes' { Show-CollectionSettings }
                 'displaySettings' { Show-DisplaySettings }
-                'backendUpdate' { [IO.File]::WriteAllText((Join-Path $script:Root 'backend-update.flag'),'') }
                 'quit' { $script:Window.Close() }
             }
             $eventArgs.Handled=$true
@@ -549,9 +429,7 @@ function New-WidgetMenu {
     [void](Add-MenuItem $menu '立即刷新' 'refresh' '')
     [void](Add-MenuItem $menu '完整网页面板' 'web' '')
     [void](Add-MenuItem $menu '模型定价（网页）' 'pricing' '')
-    [void](Add-MenuItem $menu '本地服务地址…' 'connection' '')
     [void](Add-MenuItem $menu '目录采集与统计筛选…' 'collectionHomes' '')
-    [void](Add-MenuItem $menu '检查采集服务更新' 'backendUpdate' '')
     [void](Add-MenuItem $menu '退出' 'quit' '')
     return $menu
 }
@@ -730,7 +608,7 @@ try {
     $script:Worker=[Diagnostics.Process]::Start($workerInfo)
 } catch {
     [IO.File]::WriteAllText((Join-Path $script:Root 'widget-error.log'), ($_ | Out-String), (New-Object Text.UTF8Encoding($false)))
-    [void][Windows.MessageBox]::Show('启动采集器失败，请完整解压包含 runtime 文件夹的运行包，或安装 Node.js 18 或以上版本。'+"`n"+$_.Exception.Message,'codex-usage-monitor')
+    [void][Windows.MessageBox]::Show('启动采集器失败，请完整解压包含 runtime 文件夹的运行包，或安装 Node.js 24 或以上版本。'+"`n"+$_.Exception.Message,'codex-usage-monitor')
     $script:Tray.Dispose(); $script:Mutex.ReleaseMutex(); $script:Mutex.Dispose(); exit 1
 }
 $script:Timer=New-Object Windows.Threading.DispatcherTimer
@@ -748,7 +626,7 @@ $script:Timer.Add_Tick({
         Paint-State
         if ($script:Worker.HasExited) {
             $script:UI.StatusDot.Fill='#D8AD69'; $script:UI.StatusLine.Text='采集器停止 · 请重启悬浮窗'
-            $script:UI.StatusLine.ToolTip='检查 collector-error.log；需要 Node.js 18 或以上版本。'
+            $script:UI.StatusLine.ToolTip='检查 collector-error.log；需要 Node.js 24 或以上版本。'
         }
         $diagnostic=@{pid=$PID;desktop=$script:DesktopName;visible=$script:Window.IsVisible;loaded=$script:Window.IsLoaded;left=$script:Window.Left;top=$script:Window.Top;width=$script:Window.ActualWidth;height=$script:Window.ActualHeight;updatedAt=[DateTime]::UtcNow.ToString('o');workerPid=$script:Worker.Id;workerExited=$script:Worker.HasExited}
         [IO.File]::WriteAllText((Join-Path $script:Root 'ui-status.json'),($diagnostic | ConvertTo-Json))

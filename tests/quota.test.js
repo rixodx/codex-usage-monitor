@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { PassThrough } = require('node:stream');
-const { normalizeLimits, parseLocalSnapshot, QuotaProvider, AppServer } = require('./quota');
+const { normalizeLimits, parseLocalSnapshot, QuotaProvider, AppServer } = require('../app/quota');
 
 const five = { usedPercent: 7, windowDurationMins: 300, resetsAt: 1900000000 };
 const seven = { usedPercent: 16, windowDurationMins: 10080, resetsAt: 1900500000 };

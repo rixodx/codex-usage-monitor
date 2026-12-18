@@ -13,7 +13,7 @@ function rateNano(value) {
   if (!match) throw new Error('本地服务返回无效模型价格');
   return BigInt(match[1]) * 1000n + BigInt((match[2] || '').padEnd(3,'0'));
 }
-function resolveRate(model, pricing) {
+function resolveRate(model, pricing, input) {
   const name = String(model || '').trim().toLowerCase();
   const builtin = requested => (pricing.catalog || []).find(entry => [entry.model, ...(entry.aliases || [])].some(base => {
     if (requested === base) return true;
@@ -22,8 +22,9 @@ function resolveRate(model, pricing) {
       && !Number.isNaN(Date.parse(suffix)) && new Date(suffix).toISOString().slice(0,10) === suffix;
   }));
   const override = pricing.overrides?.[name];
-  const entry = override ? (override.alias_of ? builtin(override.alias_of) : override) : builtin(name);
+  let entry = override ? (override.alias_of ? builtin(override.alias_of) : override) : builtin(name);
   if (!entry) return null;
+  if (entry.long && input > 272000) entry=entry.long;
   return ['input','cached_input','cache_write_input','output'].map(key => {
     const value = entry[key + '_usd_per_million'];
     return value === undefined || value === '' ? null : rateNano(value);
@@ -35,7 +36,7 @@ function priceUsage(usage, model, pricing) {
   const unknown = { nano:0n, priced:0, unpriced:Math.max(0,tokens) };
   if ([input,cached,write,output,reasoning,total].some(n => !Number.isSafeInteger(n) || n < 0)
       || cached > input || write > input-cached || reasoning > output) return unknown;
-  const rate = resolveRate(model,pricing);
+  const rate = resolveRate(model,pricing,input);
   if (!input && !output && tokens > 0) return rate?.every(n => n === 0n) ? { nano:0n,priced:tokens,unpriced:0 } : unknown;
   if (tokens !== input+output || !rate || rate[0] === null || rate[1] === null || rate[3] === null) return unknown;
   const missingWrite = rate[2] === null ? write : 0;

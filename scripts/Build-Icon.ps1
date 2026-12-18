@@ -1,6 +1,6 @@
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Drawing
-$assetRoot=Join-Path $PSScriptRoot 'assets'
+$assetRoot=Join-Path $PSScriptRoot '../assets'
 [void][IO.Directory]::CreateDirectory($assetRoot)
 function Rounded-Rectangle([double]$x,[double]$y,[double]$width,[double]$height,[double]$radius) {
     $shape=New-Object Drawing.Drawing2D.GraphicsPath

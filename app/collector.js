@@ -3,7 +3,9 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { QuotaProvider } = require('./quota');
-const { BackendManager } = require('./backend');
+const { LocalBackend, configuredHomes } = require('./backend');
+const { catalog, readPrices } = require('./pricing');
+const { startDashboard } = require('./dashboard');
 const { selectionKey, filterStatistics } = require('./directory-stats');
 
 function number(value) {
@@ -22,15 +24,6 @@ function bounds(period, now = new Date()) {
   else if (period === 'month') start.setUTCDate(1);
   else if (period === '30days') start.setUTCDate(start.getUTCDate() - 29);
   return { since: start.toISOString().slice(0, 10), until: end.toISOString().slice(0, 10) };
-}
-
-function baseUrl(raw) {
-  const url = new URL(raw || 'http://127.0.0.1:43189');
-  if (url.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)
-      || url.username || url.password || url.search || url.hash || url.pathname !== '/') {
-    throw new Error('服务地址必须是本机 HTTP 地址，例如 http://127.0.0.1:43189');
-  }
-  return url.origin;
 }
 
 function summarize(summary, report, status, period) {
@@ -67,37 +60,19 @@ function summarize(summary, report, status, period) {
   };
 }
 
-async function readJson(base, route, request = fetch) {
-  const response = await request(base + route, {
-    signal: AbortSignal.timeout(6000), redirect: 'error',
-    headers: { Accept: 'application/json', 'Cache-Control': 'no-cache' },
-  });
-  if (!response.ok) throw new Error(`本地服务返回 HTTP ${response.status}`);
-  return response.json();
-}
-
-async function collect(config, request = fetch) {
-  const base = baseUrl(config.baseUrl);
-  const period = ['today', 'week', 'month', '30days'].includes(config.period) ? config.period : 'today';
-  const query = new URLSearchParams(bounds(period)).toString();
-  if (Array.isArray(config.collectionHomes)) {
-    const [events,pricing,status] = await Promise.all([
-      readJson(base,'/api/v1/export?'+query+'&format=json',request),
-      readJson(base,'/api/v1/pricing',request),
-      readJson(base,'/api/v1/status',request),
-    ]);
-    const {summary,report}=filterStatistics(events,pricing,config.collectionHomes);
-    const result=summarize(summary,report,status,period);
-    if (status.status?.warning_count) result.warnings.push('采集服务有历史覆盖提示，详见完整面板');
-    return {...result,baseUrl:base,directoryFilter:config.collectionHomes,filterKey:selectionKey(config.collectionHomes)};
-  }
-  // Standard API-equivalent basis, deliberately excluding subscription Fast-credit multipliers.
-  const [summary, report, status] = await Promise.all([
-    readJson(base, '/api/v1/summary?' + query, request),
-    readJson(base, '/api/v1/cost-estimate?' + query, request),
-    readJson(base, '/api/v1/status', request),
-  ]);
-  return { ...summarize(summary, report, status, period), baseUrl: base, filterKey:'*' };
+function collect(config, backend, priceFile, now=new Date()) {
+  const period=['today','week','month','30days'].includes(config.period) ? config.period : 'today';
+  const homes=configuredHomes(config);
+  const selected=config.collectionHomes ?? homes;
+  const warnings=backend.scan(homes);
+  let pricing;
+  try { pricing=catalog(readPrices(priceFile)); }
+  catch { pricing=catalog(); warnings.push('自定义价格无效，使用内置价格'); }
+  const events=backend.events(bounds(period,now),selected);
+  const {summary,report}=filterStatistics(events,pricing,selected);
+  const result=summarize(summary,report,{status:{last_scan:new Date().toISOString()},version:'local'},period);
+  result.warnings.push(...warnings);
+  return {...result,filterKey:selectionKey(config.collectionHomes),directoryFilter:selected};
 }
 
 let writeSequence = 0;
@@ -125,7 +100,6 @@ function createStateWriter(file, onError = () => {}, write = atomicWrite) {
 }
 
 async function main() {
-  if (typeof fetch !== 'function') throw new Error('需要 Node.js 18 或以上版本');
   const root = __dirname;
   const configFile = path.join(root, 'settings.json');
   const stateFile = path.join(root, 'state.json');
@@ -136,15 +110,10 @@ async function main() {
   let stopping = false;
   let currentConfig = {};
   let quotaSnapshot = null;
-  let backendState = null;
-  let bootstrapPromise = null;
-  let collectionSelectionKey = null;
-  const backend = new BackendManager(root, value => {
-    backendState = value;
-    const state = { ...(previous || { ok: false }), backend: value, quota: quotaSnapshot };
-    if (previous) previous = state;
-    void saveState(state);
-  });
+  const priceFile=path.join(root,'prices.json');
+  const backend=new LocalBackend(path.join(root,'usage.sqlite'));
+  const dashboard=process.argv.includes('--once') ? null :
+    await startDashboard(()=>previous,priceFile,atomicWrite).catch(()=>null);
   const quota = new QuotaProvider(value => {
     quotaSnapshot = value;
     if (previous) {
@@ -166,29 +135,19 @@ async function main() {
     try {
       if (fs.existsSync(configFile)) config = JSON.parse(fs.readFileSync(configFile, 'utf8').replace(/^\uFEFF/, ''));
       currentConfig = config;
-      const captureKey = JSON.stringify(config.collectionDirectories ?? null);
-      if (Array.isArray(config.collectionDirectories) && captureKey !== collectionSelectionKey && !backend.pending && !process.argv.includes('--no-bootstrap')) {
-        collectionSelectionKey = captureKey;
-        bootstrapPromise = backend.ensure(config);
-      }
-      if (!bootstrapPromise && !process.argv.includes('--no-bootstrap')) bootstrapPromise = backend.recover(config);
       void quota.refresh(config);
-      previous = { ...await collect(config), quota: quotaSnapshot, backend: backendState };
+      previous = { ...collect(config,backend,priceFile), quota:quotaSnapshot, baseUrl:dashboard?.url };
+      if (!dashboard && !process.argv.includes('--once')) previous.warnings.push('网页面板启动失败');
       await saveState(previous);
     } catch (error) {
-      if (!process.argv.includes('--no-bootstrap')) {
-        const recovery = backend.recover(config);
-        if (recovery) bootstrapPromise = recovery;
-      }
-      const safeMessage = error.name === 'TimeoutError' ? '本地服务响应超时' : error.message;
-      const errorState = { ...(previous || {}), quota: quotaSnapshot, backend: backendState, ok: false, error: safeMessage, attemptedAt: new Date().toISOString() };
+      const safeMessage = error.message;
+      const errorState = { ...(previous || {}), quota: quotaSnapshot, ok: false, error: safeMessage, attemptedAt: new Date().toISOString() };
       previous = errorState;
       await saveState(errorState);
       if (process.argv.includes('--once')) { console.error(safeMessage); process.exitCode = 1; }
     }
     if (process.argv.includes('--once')) {
       await quota.refresh(currentConfig);
-      if (bootstrapPromise) await bootstrapPromise;
       quota.close();
       break;
     }
@@ -198,19 +157,15 @@ async function main() {
       if (!parentAlive()) { stopping = true; quota.close(); break; }
       const flag = path.join(root, 'refresh.flag');
       if (fs.existsSync(flag)) { try { fs.unlinkSync(flag); } catch {} void quota.refresh(currentConfig, true); break; }
-      const updateFlag=path.join(root,'backend-update.flag');
-      if (fs.existsSync(updateFlag)) {
-        try { fs.unlinkSync(updateFlag); } catch {}
-        bootstrapPromise=backend.ensure(currentConfig);
-        break;
-      }
       await new Promise(resolve => setTimeout(resolve, 250));
     }
   }
   quota.close();
+  dashboard?.close();
+  backend.close();
 }
 
-module.exports = { bounds, baseUrl, summarize, collect, atomicWrite, createStateWriter };
+module.exports = { bounds, summarize, collect, atomicWrite, createStateWriter };
 if (require.main === module) main().catch(error => {
   console.error(error.message);
   try { fs.writeFileSync(path.join(__dirname, 'collector-error.log'), error.stack || error.message, 'utf8'); } catch {}

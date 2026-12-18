@@ -2,7 +2,10 @@ param([string]$OutputName = 'codex-usage-monitor-windows-x64-portable.zip')
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$root = $PSScriptRoot
+$root = Split-Path -Parent $PSScriptRoot
+$app = Join-Path $root 'app'
+$dist = Join-Path $root 'dist'
+[void][IO.Directory]::CreateDirectory($dist)
 $version = '24.22.1'
 $archiveName = "node-v$version-win-x64.zip"
 $baseUrl = "https://nodejs.org/dist/v$version"
@@ -20,9 +23,10 @@ if (-not (Test-Path -LiteralPath $archive) -or (Get-FileHash -LiteralPath $archi
 if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $expected) { throw 'Node.js SHA-256 verification failed.' }
 $stage = Join-Path $cache ([Guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory((Join-Path $stage 'runtime'))
-$files = @('codex-usage-monitor.exe','Widget.ps1','collector.js','directory-stats.js','quota.js','backend.js','service-control.ps1','THIRD_PARTY_NOTICES.md')
-foreach ($name in $files) { Copy-Item -LiteralPath (Join-Path $root $name) -Destination (Join-Path $stage $name) }
-Copy-Item -LiteralPath (Join-Path $root 'README.runtime.md') -Destination (Join-Path $stage 'README.md')
+$files = @('codex-usage-monitor.exe','Widget.ps1','collector.js','directory-stats.js','quota.js','backend.js','pricing.js','dashboard.js','dashboard.html')
+foreach ($name in $files) { Copy-Item -LiteralPath (Join-Path $app $name) -Destination (Join-Path $stage $name) }
+Copy-Item -LiteralPath (Join-Path $root 'THIRD_PARTY_NOTICES.md') -Destination $stage
+Copy-Item -LiteralPath (Join-Path $root 'docs/README.runtime.md') -Destination (Join-Path $stage 'README.md')
 $zip = [IO.Compression.ZipFile]::OpenRead($archive)
 try {
     foreach ($name in @('node.exe','LICENSE')) {
@@ -34,11 +38,11 @@ try {
 $node = Join-Path $stage 'runtime\node.exe'
 $actualVersion = & $node --version
 if ($LASTEXITCODE -ne 0 -or $actualVersion -ne "v$version") { throw 'Bundled Node.js version check failed.' }
-foreach ($name in @('collector.js','directory-stats.js','quota.js','backend.js')) {
+foreach ($name in @('collector.js','directory-stats.js','quota.js','backend.js','pricing.js','dashboard.js')) {
     & $node --check (Join-Path $stage $name)
     if ($LASTEXITCODE -ne 0) { throw "JavaScript syntax check failed: $name" }
 }
-$output = Join-Path $root $OutputName
+$output = Join-Path $dist $OutputName
 if (Test-Path -LiteralPath $output) { throw "Output already exists: $output" }
 [IO.Compression.ZipFile]::CreateFromDirectory($stage, $output, [IO.Compression.CompressionLevel]::Optimal, $false)
 Write-Output "Package: $output"

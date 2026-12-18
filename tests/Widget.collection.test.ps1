@@ -1,8 +1,8 @@
 ﻿$ErrorActionPreference='Stop'
 $tokens=$null; $parseErrors=$null
-$ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'Widget.ps1'),[ref]$tokens,[ref]$parseErrors)
+$ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '../app/Widget.ps1'),[ref]$tokens,[ref]$parseErrors)
 if ($parseErrors.Count) { throw ($parseErrors | Out-String) }
-foreach ($name in @('Resolve-CollectionHome','Start-CollectionCommand','Add-CollectionRow')) {
+foreach ($name in @('Resolve-CollectionHome','Add-CollectionRow')) {
     $function=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$true)
     Invoke-Expression $function.Extent.Text
 }
@@ -30,18 +30,7 @@ try {
     [IO.Directory]::Delete($sessions)
     $archived=Join-Path $testHome 'archived_sessions'; [void][IO.Directory]::CreateDirectory($archived)
     if ((Resolve-CollectionHome $testHome) -ne $testHome) { throw 'Archive-only home must be accepted.' }
-    # Exercise the real asynchronous CLI wrapper without changing user settings.
-    $script:Root=$PSScriptRoot
-    $script:CollectionServiceExe=Join-Path $PSScriptRoot '.runtime\v2.7.2\codex-usage-windows-amd64.exe'
-    if (Test-Path -LiteralPath $script:CollectionServiceExe) {
-        $script:CollectionServiceHome=$testRoot
-        Start-CollectionCommand 'version'
-        if (-not $script:CollectionProcess.WaitForExit(15000)) { $script:CollectionProcess.Kill(); throw 'CLI timed out.' }
-        $output=$script:CollectionOutput.Result
-        if ($script:CollectionProcess.ExitCode -ne 0 -or $output -notmatch '2\.7\.2') { throw 'Background CLI did not return a successful version.' }
-        $script:CollectionProcess.Dispose()
-    }
-    Write-Output 'Collection settings checks passed: validation, spaces/Unicode, archived sessions and background CLI.'
+    Write-Output 'Collection settings checks passed: validation, spaces/Unicode, archived sessions.'
 } finally {
     foreach ($path in @((Join-Path $testHome 'sessions'),(Join-Path $testHome 'archived_sessions'),$testHome,$testRoot)) {
         if (Test-Path -LiteralPath $path) { [IO.Directory]::Delete($path) }

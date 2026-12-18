@@ -1,8 +1,7 @@
 'use strict';
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {filterStatistics,selectionKey}=require('./directory-stats');
-const {collect}=require('./collector');
+const {filterStatistics,selectionKey}=require('../app/directory-stats');
 const first='C:\\Users\\tester\\.codex', second='C:\\Users\\tester\\other';
 const pricing={catalog_as_of:'2026-10-07',basis:'current_standard_api_text_token_prices',catalog:[{
   model:'gpt-test',aliases:['test-alias'],snapshot_patterns:['gpt-test-YYYY-MM-DD'],input_usd_per_million:'2',cached_input_usd_per_million:'0.1',output_usd_per_million:'10'
@@ -40,16 +39,4 @@ test('snapshot aliases and explicit free usage follow service catalog without fa
  const catalog={...pricing,catalog:[...pricing.catalog,{model:'free',input_usd_per_million:'0',cached_input_usd_per_million:'0',cache_write_input_usd_per_million:'0',output_usd_per_million:'0'}]};
  const result=filterStatistics([event(first,'test-alias-2026-10-22'),event(first,'free',{total:100})],catalog,[first]);
  assert.equal(result.report.summary.unpriced_tokens,0); assert.equal(result.report.summary.usd,0.00098);
-});
-test('filtered collection requests event export and live pricing, and propagates errors',async()=>{
- const urls=[];
- const request=async url=>{
-  urls.push(url);
-  return {ok:true,json:async()=>url.includes('/export?')?[event(first),event(second,'glm-5.3')]:url.endsWith('/pricing')?pricing:{status:{},version:'2.7.3'}};
- };
- const result=await collect({collectionHomes:[first]},request);
- assert.equal(result.total,1050); assert.equal(result.models.length,1); assert.equal(result.usd,0.00098);
- assert.equal(result.filterKey,selectionKey([first])); assert.equal(urls.length,3);
- assert.ok(urls.every(url=>!url.includes('codex_fast_weighted')));
- await assert.rejects(collect({collectionHomes:[first]},async()=>({ok:false,status:503})),/503/);
 });

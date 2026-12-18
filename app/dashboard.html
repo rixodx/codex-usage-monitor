@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Codex 用量 · 本地统计</title>
+<style>
+body{background:#101618;color:#eaf2ef;font:15px/1.6 system-ui;margin:5vh auto;padding:0 4%;max-width:920px}
+header,section{border-bottom:1px solid #344343;padding:20px 0}header,form{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+h1,h2{margin:0;font-weight:550}h1{margin-right:auto}a,strong{color:#79eac5}strong{font-size:32px}
+table{width:100%;border-collapse:collapse}td,th{text-align:right;padding:10px 3px;border-bottom:1px solid #273334}
+td:first-child,th:first-child{text-align:left}p,th,label{color:#a4bdb9}input,button{display:block;padding:9px;border:1px solid #48635c;background:#172627;color:white;border-radius:6px;max-width:105px}
+#model{max-width:185px}button{background:#79eac5;color:#122523;cursor:pointer}form{align-items:end}section{overflow:auto}
+</style>
+<header><h1>Codex 用量</h1><span id="stamp"></span><a href="#prices">模型定价</a></header>
+<section><strong id="tokens">读取中…</strong><p id="details"></p>
+<table><thead><tr><th>模型</th><th>Token</th><th>未计价</th><th>估算费用</th></tr></thead><tbody id="rows"></tbody></table>
+<p id="warnings"></p></section>
+<section id="prices"><h2>模型定价</h2><p>单位为美元 / 百万 Token。选择已有模型或输入新名称。自定义单价适用于所有上下文长度，恢复默认可重新启用 Astra 分档。</p>
+<form id="editor"><label>模型<input id="model" list="names" required value="gpt-6.3-astra"></label><datalist id="names"></datalist>
+<label>输入<input required></label><label>缓存命中<input required></label><label>输出<input required></label><label>缓存写入<input placeholder="选填"></label>
+<button>保存</button><button id="reset" type="button">恢复默认</button></form><p id="msg"></p></section>
+<script>
+const el=id=>document.getElementById(id);
+const fields=[...document.querySelectorAll('form input')].slice(1);
+fields.forEach(x=>{x.type='number';x.step='0.001';x.min=0});
+async function refresh(){
+ try{
+ const s=await (await fetch('/stats')).json();
+ if(!s.ok) throw Error();
+ el('stamp').textContent=({today:'今天',week:'近 7 天',month:'本月','30days':'近 30 天'})[s.period]+' · '+new Date(s.updatedAt).toLocaleTimeString();
+ el('tokens').textContent=s.total.toLocaleString()+' tokens';
+ el('details').textContent=s.sessions+' 个会话 · 标准 API 估算 $'+s.usd.toFixed(4)+' · 跟随悬浮窗的目录和时间筛选';
+ el('rows').replaceChildren();
+ for(const m of s.models){
+ const row=el('rows').insertRow();
+ for(const v of [m.name,m.tokens.toLocaleString(),m.unpriced.toLocaleString(),m.unpriced===m.tokens?'未计价':'$'+m.usd.toFixed(4)]) row.insertCell().textContent=v;
+ }
+ el('warnings').textContent=s.warnings.join(' · ');
+ }catch{el('stamp').textContent='暂停更新，请从悬浮窗重新打开'}
+}
+let prices;
+const nameKey=()=>el('model').value.trim().toLowerCase();
+function fill(){
+ const key=nameKey(), values=prices.custom[key]||prices.defaults[key]||[];
+ fields.forEach((x,i)=>x.value=values[i]??'');
+ el('msg').textContent=Object.hasOwn(prices.custom,key)?'自定义单价':key==='gpt-6.3-astra'?'单次输入超过 272,000 时，整次按 16 / 0.8 / 60 / 20 计价。':'';
+}
+async function load(){
+ prices=await (await fetch('/prices')).json();
+ el('names').replaceChildren(...Object.keys({...prices.defaults,...prices.custom}).map(k=>new Option(k,k)));
+ fill();
+}
+async function save(reset){
+ try{
+ const data={...prices.custom},key=nameKey();
+ if(reset) delete data[key];
+ else data[key]=fields.filter(x=>x.value!=='').map(x=>Number(x.value));
+ const response=await fetch('/prices',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+ if(!response.ok)throw Error();
+ await load();el('msg').textContent='已保存，下次刷新时重新计价。';
+ }catch{el('msg').textContent='保存失败，请检查名称和单价。'}
+}
+el('editor').onsubmit=e=>{e.preventDefault();save(false)};
+el('reset').onclick=()=>save(true);
+el('model').oninput=fill;
+refresh();setInterval(refresh,5000);load();
+</script></html>

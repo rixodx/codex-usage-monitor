@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { bounds, baseUrl, summarize, collect, atomicWrite, createStateWriter } = require('./collector');
+const { bounds, summarize, atomicWrite, createStateWriter } = require('../app/collector');
 
 test('transient Windows sharing errors retry atomic replacement and clean temporary files', async () => {
   let attempts=0, removed=0, saved=false;
@@ -21,7 +21,7 @@ test('transient Windows sharing errors retry atomic replacement and clean tempor
   await assert.rejects(atomicWrite('state.json',{ok:true},io,async()=>{}),/permanent lock/);
   assert.equal(attempts,12); assert.equal(removed,1);
 });
-test('a failed status save does not kill later updates or the background downloader', async () => {
+test('a failed status save does not kill later updates', async () => {
   const errors=[], writes=[];
   const save=createStateWriter('state.json',error=>errors.push(error.message),async(file,state)=>{
     writes.push(state.progress);
@@ -40,13 +40,6 @@ test('China-local midnight, rolling days, and month boundaries', () => {
   assert.deepEqual(bounds('week', new Date('2026-01-01T01:00:00Z')), { since: '2025-12-26', until: '2026-01-02' });
 });
 
-test('only loopback service addresses are accepted', () => {
-  assert.equal(baseUrl('http://127.0.0.1:43189'), 'http://127.0.0.1:43189');
-  for (const url of ['https://example.com', 'http://127.0.0.1.evil.com', 'http://user:secret@localhost', 'http://localhost/path']) {
-    assert.throws(() => baseUrl(url));
-  }
-});
-
 test('preserves provider totals; never double counts cached or reasoning tokens', () => {
   const result = summarize({ usage: { input: 1000, cached_input: 800, output: 50, reasoning_output: 30, total: 1050 }, grand_total: 1050, coverage_incomplete: true },
     { summary: { usd: '0.1234', coverage_ratio: 0.9, unpriced_tokens: 105 }, models: [] }, { status: {} }, 'today');
@@ -55,21 +48,4 @@ test('preserves provider totals; never double counts cached or reasoning tokens'
   assert.equal(result.usd, 0.1234);
   assert.equal(result.warnings.length, 2);
   assert.equal(result.coverage, 0.9);
-});
-
-test('API failures propagate, rather than displaying a zero usage success', async () => {
-  await assert.rejects(collect({}, async () => ({ ok: false, status: 503 })), /503/);
-});
-
-test('requests standard API cost, not subscription Fast-credit weighting', async () => {
-  const urls = [];
-  const request = async url => {
-    urls.push(url);
-    return { ok: true, json: async () => url.includes('/summary?') ? { usage: {}, grand_total: 0 }
-      : url.includes('/cost-estimate?') ? { summary: { usd: '0' } } : { status: {} } };
-  };
-  const result = await collect({ period: 'today' }, request);
-  assert.equal(result.ok, true);
-  assert.equal(urls.length, 3);
-  assert.ok(urls.every(url => !url.includes('codex_fast_weighted')));
 });
