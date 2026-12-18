@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { QuotaProvider } = require('./quota');
 const { LocalBackend, configuredHomes } = require('./backend');
-const { catalog, readPrices } = require('./pricing');
+const { catalog, readPrices, loadBase } = require('./pricing');
 const { startDashboard } = require('./dashboard');
 const { selectionKey, filterStatistics } = require('./directory-stats');
 
@@ -65,9 +65,11 @@ function collect(config, backend, priceFile, now=new Date()) {
   const homes=configuredHomes(config);
   const selected=config.collectionHomes ?? homes;
   const warnings=backend.scan(homes);
+  const base=loadBase(priceFile);
+  if (base.warning) warnings.push(base.warning);
   let pricing;
-  try { pricing=catalog(readPrices(priceFile)); }
-  catch { pricing=catalog(); warnings.push('自定义价格无效，使用内置价格'); }
+  try { pricing=catalog(readPrices(priceFile),base); }
+  catch { pricing=catalog({},base); warnings.push('自定义价格无效，使用默认价格'); }
   const events=backend.events(bounds(period,now),selected);
   const {summary,report}=filterStatistics(events,pricing,selected);
   const result=summarize(summary,report,{status:{last_scan:new Date().toISOString()},version:'local'},period);

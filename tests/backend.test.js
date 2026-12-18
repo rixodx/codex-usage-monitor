@@ -83,3 +83,40 @@ test('local dashboard restricts writes and applies edited prices to existing usa
   assert.equal((await post(url,{'gpt-6.3-astra':[1,1,1]})).status,200);
   assert.equal((await (await fetch(url+'/stats')).json()).usd,0.00011);
 });
+
+test('price sync requires a local click, keeps overrides and survives network and data errors',async t=>{
+  const {file,prices,run}=fixture(t);
+  fs.writeFileSync(file,header+line(100));
+  const model='gpt-6.3-astra';
+  const tier={input:18,cache_read:1,output:60,cache_write:22,tier:{type:'context',size:272000}};
+  const cost={input:9,cache_read:0.5,output:50,cache_write:11,tiers:[tier]};
+  let calls=0;
+  const server=await startDashboard(run,prices,atomicWrite,async endpoint=>{
+    assert.equal(endpoint,'https://models.dev/api.json');
+    calls++;
+    if(calls===2) throw Error('offline');
+    return Response.json({openai:{models:{[model]:{cost}}}});
+  });
+  t.after(()=>server.close());
+  const {url}=server;
+  const update=origin=>fetch(url+'/prices/update',{method:'POST',headers:{origin}});
+  const get=async()=> (await fetch(url+'/prices')).json();
+  const html=await (await fetch(url)).text();
+  assert.match(html,/联网更新价格/);
+  new Function(html.split('<script>')[1].split('</script>')[0]);
+  assert.equal((await get()).defaults[model][0],8);
+  assert.equal((await update('https://example.org')).status,403);
+  assert.equal(calls,0);
+  await atomicWrite(prices,{[model]:[1,1,1]});
+  assert.deepEqual(await (await update(url)).json(),{count:1,changed:1});
+  assert.equal(run().usd,0.00011);
+  const synced=await get();
+  assert.deepEqual(synced.long[model],[18,1,60,22]);
+  assert.equal(synced.defaults[model][0],9);
+  assert.equal((await update(url)).status,502);
+  cost.input=-1;
+  assert.equal((await update(url)).status,502);
+  assert.deepEqual(await get(),synced);
+  await atomicWrite(prices,{});
+  assert.equal(run().usd,0.0014);
+});

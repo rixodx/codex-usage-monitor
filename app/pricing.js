@@ -18,23 +18,77 @@ const defaults={
   'gpt-5.2-codex':[1.75,0.175,14],
   'codex-auto-review':[0,0,0,0]
 };
-function catalog(custom={}) {
+const builtin={defaults,long:{'gpt-6.3-astra':[16,0.8,60,20]},date:'2026-12-18'};
+const validModel=name=>/^[a-z0-9][a-z0-9._-]{0,99}$/.test(name);
+const validRate=n=>typeof n==='number' && /^\d{1,6}(\.\d{1,3})?$/.test(String(n));
+function validRow(row) {
+  return Array.isArray(row) && [3,4].includes(row.length) && row.every(validRate);
+}
+function rates([input,cached,output,write]) {
+  return {input_usd_per_million:input,cached_input_usd_per_million:cached,
+    output_usd_per_million:output,cache_write_input_usd_per_million:write};
+}
+function catalog(custom={},base=builtin) {
   if (!custom || typeof custom!=='object' || Array.isArray(custom)) throw Error('价格格式错误');
-  const entries=Object.entries({...defaults,...custom}).map(([model,values])=>{
-    if (!/^[a-z0-9][a-z0-9._-]{0,99}$/.test(model) || !Array.isArray(values) ||
-        ![3,4].includes(values.length) || !values.every(n=>typeof n==='number' && /^\d{1,6}(\.\d{1,3})?$/.test(String(n))))
-      throw Error('价格需为非负数，最多三位小数');
-    const [input,cached,output,write]=values;
-    const entry={model,snapshot_patterns:['date'],input_usd_per_million:input,cached_input_usd_per_million:cached,
-      output_usd_per_million:output,cache_write_input_usd_per_million:write};
-    if (model==='gpt-6.3-astra' && !Object.hasOwn(custom,model)) {
-      entry.long={input_usd_per_million:16,cached_input_usd_per_million:0.8,output_usd_per_million:60,cache_write_input_usd_per_million:20};
-    }
+  const entries=Object.entries({...base.defaults,...custom}).map(([model,values])=>{
+    if (!validModel(model) || !validRow(values)) throw Error('价格需为非负数，最多三位小数');
+    const entry={model,snapshot_patterns:['date'],...rates(values)};
+    if (base.long[model] && !Object.hasOwn(custom,model)) entry.long=rates(base.long[model]);
     return entry;
   });
-  return {catalog:entries, basis:'standard_api_text',catalog_as_of:'2026-12-18'};
+  return {catalog:entries,basis:'standard_api_text',catalog_as_of:base.date};
 }
 function readPrices(file) {
   return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file,'utf8').replace(/^\uFEFF/,'')) : {};
 }
-module.exports={catalog,defaults,readPrices};
+const cachePath=file=>file+'.online.json';
+function loadBase(file) {
+  try {
+    const data=readPrices(cachePath(file));
+    if (!data.updatedAt) return builtin;
+    const date=new Date(data.updatedAt).toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'});
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw Error();
+    const base={defaults:{...defaults},long:{...builtin.long},date,updatedAt:data.updatedAt};
+    for (const [name,{standard,long}] of Object.entries(data.models)) {
+      if (!validModel(name) || !validRow(standard) || (long && !validRow(long))) throw Error();
+      base.defaults[name]=standard;
+      if (long) base.long[name]=long;
+    }
+    return base;
+  } catch { return {...builtin,warning:'联网价格缓存无效，已使用内置价格'}; }
+}
+function onlineRow(cost) {
+  if (!cost) return;
+  const row=[cost.input,cost.cache_read,cost.output];
+  if (cost.cache_write!=null) row.push(cost.cache_write);
+  if (validRow(row) && row[0]>0 && row[2]>0) return row;
+}
+async function updatePrices(file,write,request=fetch) {
+  const response=await request('https://models.dev/api.json',{signal:AbortSignal.timeout(20000),redirect:'error'});
+  if (!response.ok) throw Error('HTTP '+response.status);
+  const source=(await response.json())?.openai?.models;
+  const previous=loadBase(file);
+  const models={};
+  let changed=0;
+  for (const [name,model] of Object.entries(source||{})) {
+    if (!/^gpt-\d/.test(name) || !validModel(name) || /-\d{4}-\d{2}-\d{2}$/.test(name)) continue;
+    const cost=model?.cost;
+    const standard=onlineRow(cost);
+    if (!standard || standard.length<(previous.defaults[name]?.length||0)) continue;
+    const tiers=cost.tiers||[];
+    const long=onlineRow(tiers[0]);
+    // Only the 272k context threshold is supported by the estimator.
+    if (tiers.length || previous.long[name] || cost.context_over_200k) {
+      if (tiers.length!==1 || tiers[0]?.tier?.type!=='context' || tiers[0].tier.size!==272000 ||
+          !long || long.length!==standard.length) continue;
+    }
+    models[name]={standard,long};
+    if (JSON.stringify([standard,long])!==JSON.stringify([previous.defaults[name],previous.long[name]])) changed++;
+  }
+  const count=Object.keys(models).length;
+  if (!count) throw Error('没有可用的模型价格');
+  const old=previous.updatedAt ? readPrices(cachePath(file)).models : {};
+  await write(cachePath(file),{updatedAt:new Date().toISOString(),models:{...old,...models}});
+  return {count,changed};
+}
+module.exports={catalog,defaults,readPrices,loadBase,updatePrices};

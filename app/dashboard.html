@@ -8,12 +8,19 @@ h1,h2{margin:0;font-weight:550}h1{margin-right:auto}a,strong{color:#79eac5}stron
 table{width:100%;border-collapse:collapse}td,th{text-align:right;padding:10px 3px;border-bottom:1px solid #273334}
 td:first-child,th:first-child{text-align:left}p,th,label{color:#a4bdb9}input,button{display:block;padding:9px;border:1px solid #48635c;background:#172627;color:white;border-radius:6px;max-width:105px}
 #model{max-width:185px}button{background:#79eac5;color:#122523;cursor:pointer}form{align-items:end}section{overflow:auto}
+#update{max-width:none}button:disabled{opacity:.6;cursor:wait}
+.price-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px}
+#result{color:#79eac5}
 </style>
 <header><h1>Codex 用量</h1><span id="stamp"></span><a href="#prices">模型定价</a></header>
 <section><strong id="tokens">读取中…</strong><p id="details"></p>
 <table><thead><tr><th>模型</th><th>Token</th><th>未计价</th><th>估算费用</th></tr></thead><tbody id="rows"></tbody></table>
 <p id="warnings"></p></section>
-<section id="prices"><h2>模型定价</h2><p>单位为美元 / 百万 Token。选择已有模型或输入新名称。自定义单价适用于所有上下文长度，恢复默认可重新启用 Astra 分档。</p>
+<section id="prices"><h2>模型定价</h2>
+<div class="price-actions"><button type="button" id="update" disabled>联网更新价格</button><span id="source"></span></div>
+<p>仅点击更新时访问 Models.dev 的 OpenAI 价格表。未匹配的模型沿用原价，自定义单价始终优先。</p>
+<p id="result" role="status"></p>
+<p>可直接修改下方单价（美元 / 百万 Token）。自定义价格适用于所有上下文长度，恢复默认后使用联网价或内置价。</p>
 <form id="editor"><label>模型<input id="model" list="names" required value="gpt-6.3-astra"></label><datalist id="names"></datalist>
 <label>输入<input required></label><label>缓存命中<input required></label><label>输出<input required></label><label>缓存写入<input placeholder="选填"></label>
 <button>保存</button><button id="reset" type="button">恢复默认</button></form><p id="msg"></p></section>
@@ -36,15 +43,16 @@ async function refresh(){
  el('warnings').textContent=s.warnings.join(' · ');
  }catch{el('stamp').textContent='暂停更新，请从悬浮窗重新打开'}
 }
-let prices;
+let prices={custom:{},defaults:{},long:{}};
 const nameKey=()=>el('model').value.trim().toLowerCase();
 function fill(){
  const key=nameKey(), values=prices.custom[key]||prices.defaults[key]||[];
  fields.forEach((x,i)=>x.value=values[i]??'');
- el('msg').textContent=Object.hasOwn(prices.custom,key)?'自定义单价':key==='gpt-6.3-astra'?'单次输入超过 272,000 时，整次按 16 / 0.8 / 60 / 20 计价。':'';
+ el('msg').textContent=Object.hasOwn(prices.custom,key)?'自定义单价':prices.long[key]?'单次输入超过 272,000 时，整次按 '+prices.long[key].join(' / ')+' 计价。':'';
 }
 async function load(){
  prices=await (await fetch('/prices')).json();
+ el('source').textContent=prices.warning||(prices.updatedAt?'上次同步 '+new Date(prices.updatedAt).toLocaleString():'内置价格 · '+prices.date);
  el('names').replaceChildren(...Object.keys({...prices.defaults,...prices.custom}).map(k=>new Option(k,k)));
  fill();
 }
@@ -58,8 +66,25 @@ async function save(reset){
  await load();el('msg').textContent='已保存，下次刷新时重新计价。';
  }catch{el('msg').textContent='保存失败，请检查名称和单价。'}
 }
+el('update').onclick=async()=>{
+ const button=el('update'), status=el('result');
+ button.disabled=true;el('editor').inert=true;
+ status.textContent='正在获取价格…';
+ const draft=fields.map(x=>x.value);
+ const current=prices.custom[nameKey()]||prices.defaults[nameKey()]||[];
+ const dirty=draft.some((v,i)=>v!==String(current[i]??''));
+ try{
+  const response=await fetch('/prices/update',{method:'POST'});
+  if(!response.ok) throw Error();
+  const {count,changed}=await response.json();
+  await load();
+  if(dirty) fields.forEach((x,i)=>x.value=draft[i]);
+  status.textContent='已同步 '+count+' 个模型，新增或变更 '+changed+' 个。下次刷新时重新计价。'+(dirty?'已保留未保存的输入。':'');
+ }catch{status.textContent='更新失败，请检查网络或稍后重试。原有价格仍可使用。'}
+ finally{button.disabled=false;el('editor').inert=false}
+};
 el('editor').onsubmit=e=>{e.preventDefault();save(false)};
 el('reset').onclick=()=>save(true);
 el('model').oninput=fill;
-refresh();setInterval(refresh,5000);load();
+refresh();setInterval(refresh,5000);load().then(()=>el('update').disabled=false).catch(()=>el('result').textContent='价格读取失败，请检查 prices.json 或重新打开面板。');
 </script></html>

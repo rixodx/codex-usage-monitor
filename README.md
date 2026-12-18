@@ -12,7 +12,9 @@
 
 ## 费用和额度
 
-「模型定价」可修改每百万 Token 的美元单价。保存到 prices.json 后，已采集的记录在下次刷新时按新价格重算。没有对应价格的用量保留为未计价。
+点击「··· → 模型价格(网页)」进入模型定价区。默认使用内置价格，只有点击「联网更新价格」才会请求 [Models.dev](https://models.dev/) 的 OpenAI 价格表。可用价格缓存在本机 `prices.json.online.json`，网络失败或模型缺失时保留原价。同步时间表示获取时间。第三方数据可能与实际账单有差异。
+
+也可手动修改每百万 Token 的美元单价。自定义价格优先，点击「恢复默认」可重新使用同步价或内置价。保存到 prices.json 后，已采集的记录在下次刷新时按新价格重算。没有对应价格的用量保留为未计价。
 
 按标准 API 文本单价估算，未包含 Fast 倍率、订阅抵扣等。GPT-6.3 Astra 默认按单次请求的输入量分档，缓存写入采用 30 分钟档。超过 272,000 输入 Token 时整次请求采用长上下文价格。自定义价格为固定单价，恢复默认可重新启用分档。参见 [OpenAI 模型价格](https://developers.openai.com/api/docs/models/gpt-6.3-astra)。
 
@@ -49,7 +51,7 @@ powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File app/Widget.ps1 -Sel
 
 ```powershell
 .\Build.cmd
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/Package-runtime.ps1 -OutputName codex-usage-monitor-v0.5.0-windows-x64-portable.zip
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/Package-runtime.ps1 -OutputName codex-usage-monitor-v0.5.1-windows-x64-portable.zip
 ```
 
 脚本联网校验官方 Node.js 压缩包，按文件清单打包到 `dist/`，遇到同名文件会停止。发布前请使用新的文件名或先归档旧包。依赖许可见[第三方说明](THIRD_PARTY_NOTICES.md)。

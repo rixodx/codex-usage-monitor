@@ -428,7 +428,7 @@ function New-WidgetMenu {
     [void]$menu.Items.Add((New-Object Windows.Controls.Separator))
     [void](Add-MenuItem $menu '立即刷新' 'refresh' '')
     [void](Add-MenuItem $menu '完整网页面板' 'web' '')
-    [void](Add-MenuItem $menu '模型定价（网页）' 'pricing' '')
+    [void](Add-MenuItem $menu '模型价格(网页)' 'pricing' '')
     [void](Add-MenuItem $menu '目录采集与统计筛选…' 'collectionHomes' '')
     [void](Add-MenuItem $menu '退出' 'quit' '')
     return $menu

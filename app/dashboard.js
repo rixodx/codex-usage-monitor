@@ -2,9 +2,10 @@
 const http=require('node:http');
 const fs=require('node:fs');
 const path=require('node:path');
-const {defaults,catalog,readPrices}=require('./pricing');
+const {loadBase,catalog,readPrices,updatePrices}=require('./pricing');
 
-async function startDashboard(snapshot,file,write) {
+async function startDashboard(snapshot,file,write,request=fetch) {
+  let updating=false;
   let url;
   const server=http.createServer(async (req,res)=>{
     res.setHeader('Cache-Control','no-store');
@@ -23,8 +24,16 @@ async function startDashboard(snapshot,file,write) {
         const {models,total,usd,period,updatedAt,sessions,warnings,unpriced,ok}=state;
         return res.end(JSON.stringify({models,total,usd,period,updatedAt,sessions,warnings,unpriced,ok}));
       }
+      if (req.url==='/prices/update' && req.method==='POST') {
+        if (req.headers.origin!==url) return res.writeHead(403).end();
+        if (updating) return res.writeHead(409).end();
+        updating=true;
+        try { return res.end(JSON.stringify(await updatePrices(file,write,request))); }
+        catch { return res.writeHead(502).end(); }
+        finally { updating=false; }
+      }
       if (req.url==='/prices') {
-        if (req.method==='GET') return res.end(JSON.stringify({defaults,custom:readPrices(file)}));
+        if (req.method==='GET') return res.end(JSON.stringify({...loadBase(file),custom:readPrices(file)}));
         if (req.method==='POST' && req.headers.origin===url && req.headers['content-type']==='application/json') {
           let body='';
           for await (const chunk of req) {
