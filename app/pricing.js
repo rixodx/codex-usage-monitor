@@ -16,7 +16,21 @@ const defaults={
   'gpt-5.4':[2.5,0.25,15],
   'gpt-5.3-codex':[1.75,0.175,14],
   'gpt-5.2-codex':[1.75,0.175,14],
-  'codex-auto-review':[0,0,0,0]
+  'codex-auto-review':[0,0,0,0],
+  'gemini-4-neon':[3,0.15,15],
+  'gemini-4-carbon':[4,0.2,20],
+  'gemini-4-hydrogen':[1.5,0.075,7.5],
+  'gemini-helium':[1.5,0.075,7.5],
+  'gemini-4-helium':[1.5,0.075,7.5],
+  'gemini-4-argon':[4,0.2,20],
+  'gemini-3.1-pro-preview':[2,0.2,12],
+  'gemini-3-flash-preview':[0.5,0.05,3],
+  'gemini-2.5-pro':[1.5,0.15,7.5],
+  'gemini-2.5-flash':[0.3,0.03,2.5],
+  'claude-opus-5-5':[4,0.2,20,5],
+  'claude-sonnet-5-5':[2,0.1,10,2.5],
+  'claude-opus-5-6':[4,0.2,20,5],
+  'claude-sonnet-5-6':[2,0.1,10,2.5]
 };
 const builtin={defaults,long:{'gpt-6.3-astra':[16,0.8,60,20]},date:'2026-12-18'};
 const validModel=name=>/^[a-z0-9][a-z0-9._-]{0,99}$/.test(name);
@@ -66,7 +80,8 @@ function onlineRow(cost) {
 async function updatePrices(file,write,request=fetch) {
   const response=await request('https://models.dev/api.json',{signal:AbortSignal.timeout(20000),redirect:'error'});
   if (!response.ok) throw Error('HTTP '+response.status);
-  const source=(await response.json())?.openai?.models;
+  const payload=await response.json();
+  const source=payload?.openai?.models;
   const previous=loadBase(file);
   const models={};
   let changed=0;
@@ -84,6 +99,21 @@ async function updatePrices(file,write,request=fetch) {
     }
     models[name]={standard,long};
     if (JSON.stringify([standard,long])!==JSON.stringify([previous.defaults[name],previous.long[name]])) changed++;
+  }
+  const extraProviders=[
+    [payload?.google?.models,/^gemini-/],
+    [payload?.anthropic?.models,/^claude-/],
+  ];
+  for (const [providerModels,pattern] of extraProviders) {
+    for (const [name,model] of Object.entries(providerModels||{})) {
+      if (!pattern.test(name) || !validModel(name) || /-\d{8}$|-\d{4}-\d{2}-\d{2}$|tts|image|live|translate/i.test(name)) continue;
+      const cost=model?.cost;
+      if (cost?.cache_read==null) continue;
+      const standard=onlineRow(cost);
+      if (!standard || standard.length<(previous.defaults[name]?.length||0)) continue;
+      models[name]={standard};
+      if (JSON.stringify([standard,undefined])!==JSON.stringify([previous.defaults[name],previous.long[name]])) changed++;
+    }
   }
   const count=Object.keys(models).length;
   if (!count) throw Error('没有可用的模型价格');

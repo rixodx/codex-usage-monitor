@@ -21,8 +21,15 @@ function resolveRate(model, pricing, input) {
     return (entry.snapshot_patterns || []).length && requested.startsWith(base + '-') && /^\d{4}-\d{2}-\d{2}$/.test(suffix)
       && !Number.isNaN(Date.parse(suffix)) && new Date(suffix).toISOString().slice(0,10) === suffix;
   }));
-  const override = pricing.overrides?.[name];
-  let entry = override ? (override.alias_of ? builtin(override.alias_of) : override) : builtin(name);
+  const lookup = key => {
+    const override = pricing.overrides?.[key];
+    return override ? (override.alias_of ? builtin(override.alias_of) : override) : builtin(key);
+  };
+  let entry = lookup(name);
+  if (!entry) {
+    const stripped = name.replace(/-(?:tiered-)?(?:minimal|low|medium|high|xhigh)$/, '');
+    if (stripped !== name) entry = lookup(stripped);
+  }
   if (!entry) return null;
   if (entry.long && input > 272000) entry=entry.long;
   return ['input','cached_input','cache_write_input','output'].map(key => {

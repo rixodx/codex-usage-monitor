@@ -17,26 +17,28 @@ foreach ($size in @(16,20,24,32,40,48,64,128,256)) {
     $bitmap=New-Object Drawing.Bitmap(($size*4),($size*4))
     $graphics=[Drawing.Graphics]::FromImage($bitmap)
     $graphics.SmoothingMode=[Drawing.Drawing2D.SmoothingMode]::AntiAlias
+    $graphics.PixelOffsetMode=[Drawing.Drawing2D.PixelOffsetMode]::HighQuality
     $graphics.ScaleTransform([single]($size*4/256),[single]($size*4/256))
-    $background=New-Object Drawing.SolidBrush([Drawing.ColorTranslator]::FromHtml('#17262C'))
-    $mint=New-Object Drawing.SolidBrush([Drawing.ColorTranslator]::FromHtml('#5EE5BB'))
-    $soft=New-Object Drawing.SolidBrush([Drawing.ColorTranslator]::FromHtml('#BAF7E2'))
-    $outline=New-Object Drawing.Pen([Drawing.ColorTranslator]::FromHtml('#2C464C'),4)
-    $ring=New-Object Drawing.Pen([Drawing.ColorTranslator]::FromHtml('#5EE5BB'),16)
+    $background=New-Object Drawing.Drawing2D.LinearGradientBrush((New-Object Drawing.PointF(16,16)),(New-Object Drawing.PointF(240,240)),[Drawing.ColorTranslator]::FromHtml('#4DF0BC'),[Drawing.ColorTranslator]::FromHtml('#0D9488'))
+    $mint=New-Object Drawing.SolidBrush([Drawing.Color]::White)
+    $soft=New-Object Drawing.SolidBrush([Drawing.Color]::FromArgb(235,255,255,255))
+    $ring=New-Object Drawing.Pen([Drawing.Color]::White,19)
     $ring.StartCap=[Drawing.Drawing2D.LineCap]::Round; $ring.EndCap=$ring.StartCap
-    $tile=Rounded-Rectangle 6 6 244 244 53
     try {
         $graphics.Clear([Drawing.Color]::Transparent)
-        $graphics.FillPath($background,$tile); $graphics.DrawPath($outline,$tile)
-        $graphics.DrawArc($ring,44,42,168,168,140,260)
-        foreach ($bar in @(@(83,134,20,41),@(118,111,20,64),@(153,86,20,89))) {
+        $graphics.FillEllipse($background,8,8,240,240)
+        $graphics.DrawArc($ring,48,46,160,160,140,260)
+        foreach ($bar in @(@(84,132,20,40),@(118,110,20,62),@(152,86,20,86))) {
             $shape=Rounded-Rectangle $bar[0] $bar[1] $bar[2] $bar[3] 7
-            try { $graphics.FillPath($(if($bar[0] -eq 153){$soft}else{$mint}),$shape) } finally { $shape.Dispose() }
+            try { $graphics.FillPath($(if($bar[0] -eq 152){$soft}else{$mint}),$shape) } finally { $shape.Dispose() }
         }
         $final=New-Object Drawing.Bitmap($size,$size)
         $resize=[Drawing.Graphics]::FromImage($final)
         try {
             $resize.InterpolationMode=[Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+            $resize.SmoothingMode=[Drawing.Drawing2D.SmoothingMode]::AntiAlias
+            $resize.PixelOffsetMode=[Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+            $resize.Clear([Drawing.Color]::Transparent)
             $resize.DrawImage($bitmap,0,0,$size,$size)
         } finally { $resize.Dispose() }
         try {
@@ -46,7 +48,7 @@ foreach ($size in @(16,20,24,32,40,48,64,128,256)) {
             if($size -eq 256) { $final.Save((Join-Path $assetRoot 'app-icon.png'),[Drawing.Imaging.ImageFormat]::Png) }
         } finally { $final.Dispose() }
     } finally {
-        $tile.Dispose(); $ring.Dispose(); $outline.Dispose(); $background.Dispose(); $mint.Dispose(); $soft.Dispose(); $graphics.Dispose(); $bitmap.Dispose()
+        $ring.Dispose(); $background.Dispose(); $mint.Dispose(); $soft.Dispose(); $graphics.Dispose(); $bitmap.Dispose()
     }
 }
 $iconPath=Join-Path $assetRoot 'app.ico'

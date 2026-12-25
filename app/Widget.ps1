@@ -17,7 +17,7 @@ if (Test-Path -LiteralPath $identityAssembly) {
     Add-Type -Path (Join-Path $script:Root 'DesktopIdentity.cs')
 }
 $script:DesktopName=[WidgetDesktopIdentity]::GetName()
-$script:Config = @{ period='today'; interval=5; opacity=0.96; topmost=$true; compact=$false; left=$null; top=$null; codexExe=''; collectionDirectories=$null; collectionHomes=$null }
+$script:Config = @{ period='today'; interval=5; opacity=0.96; topmost=$true; compact=$false; left=$null; top=$null; codexExe=''; collectionDirectories=$null; collectionHomes=$null; antigravityEnabled=$true; antigravityInterval=600; agyExe=''; antigravityProxy=''; activeTab='all' }
 if (Test-Path -LiteralPath $script:SettingsPath) {
     try {
         $saved = Get-Content -LiteralPath $script:SettingsPath -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -27,11 +27,14 @@ if (Test-Path -LiteralPath $script:SettingsPath) {
 $script:Config.opacity = [Math]::Max(0.6, [Math]::Min(1.0, [double]$script:Config.opacity))
 if (@('today','week','month','30days') -notcontains $script:Config.period) { $script:Config.period='today' }
 if (@(5,15,30) -notcontains [int]$script:Config.interval) { $script:Config.interval=5 }
+$script:Config.antigravityEnabled = [bool]$script:Config.antigravityEnabled
+if (@(0,300,600,900,1800) -notcontains [int]$script:Config.antigravityInterval) { $script:Config.antigravityInterval=600 }
+if (@('all','codex','antigravity') -notcontains [string]$script:Config.activeTab) { $script:Config.activeTab='all' }
 $script:Labels = @{today='今日'; week='近 7 天'; month='本月'; '30days'='近 30 天'}
 
 [xml]$layout = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
- Title="codex-usage-monitor" Width="370" Height="430" MinWidth="370" MinHeight="130" WindowStyle="None"
+ Title="codex-usage-monitor" Width="370" Height="562" MinWidth="370" MinHeight="130" WindowStyle="None"
  AllowsTransparency="True" Background="Transparent" ResizeMode="NoResize" ShowInTaskbar="False"
  FontFamily="Segoe UI, Microsoft YaHei UI" Foreground="#F3F6F7" Topmost="True" WindowStartupLocation="Manual">
  <Window.Resources>
@@ -52,24 +55,32 @@ $script:Labels = @{today='今日'; week='近 7 天'; month='本月'; '30days'='�
  <Border Margin="10" CornerRadius="17" Background="#151C20" BorderBrush="#344248" BorderThickness="1">
   <Border.Effect><DropShadowEffect Color="#000000" BlurRadius="14" ShadowDepth="3" Opacity="0.35"/></Border.Effect>
   <Grid Margin="18,13,18,12">
-   <Grid.RowDefinitions><RowDefinition Height="32"/><RowDefinition Height="*"/><RowDefinition Height="25"/></Grid.RowDefinitions>
+   <Grid.RowDefinitions><RowDefinition Height="32"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="25"/></Grid.RowDefinitions>
    <Grid x:Name="DragArea" Background="Transparent" Cursor="SizeAll">
     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
      <Ellipse x:Name="StatusDot" Fill="#5EE5BB" Width="6" Height="6" Margin="0,0,8,0"/>
-     <TextBlock Text="CODEX" FontSize="12" FontWeight="Bold" Foreground="#E6F4EE" VerticalAlignment="Center"/>
-     <TextBlock Text=" / USAGE" FontSize="10" Foreground="#748990" VerticalAlignment="Center" Margin="4,1,0,0"/>
+     <TextBlock Text="USAGE" FontSize="12" FontWeight="Bold" Foreground="#E6F4EE" VerticalAlignment="Center"/>
+     <TextBlock Text=" / MONITOR" FontSize="10" Foreground="#748990" VerticalAlignment="Center" Margin="4,1,0,0"/>
     </StackPanel>
     <Button x:Name="MenuButton" Grid.Column="1" Content="···" ToolTip="设置 / 时间范围 / 模型价格" AutomationProperties.Name="设置菜单"/>
     <Button x:Name="HideButton" Grid.Column="2" Content="—" ToolTip="收起到系统托盘" AutomationProperties.Name="收起到托盘"/>
-    <Button x:Name="CloseButton" Grid.Column="3" Content="×" ToolTip="退出悬浮窗" AutomationProperties.Name="退出"/>
+    <Button x:Name="CloseButton" Grid.Column="3" Content="×" ToolTip="收起到托盘（右键托盘可退出）" AutomationProperties.Name="收起到托盘"/>
    </Grid>
-   <Grid Grid.Row="1">
-    <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="124"/></Grid.RowDefinitions>
+   <Border x:Name="TabBar" Grid.Row="1" Background="#1D262B" CornerRadius="8" Padding="2" Margin="0,6,0,2">
+    <Grid>
+     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+     <Button x:Name="TabAgButton" Content="Antigravity" FontSize="11" Padding="6,4" Foreground="#8FA3AD" Background="Transparent"/>
+     <Button x:Name="TabCodexButton" Grid.Column="1" Content="Codex" FontSize="11" Padding="6,4" Foreground="#8FA3AD" Background="Transparent"/>
+     <Button x:Name="TabAllButton" Grid.Column="2" Content="全部" FontSize="11" Padding="6,4" Foreground="#68E3BC" Background="#2D4148" FontWeight="SemiBold"/>
+    </Grid>
+   </Border>
+   <Grid Grid.Row="2">
+    <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <StackPanel x:Name="FullView" Margin="0,12,0,0">
      <DockPanel Margin="0,0,0,6">
       <TextBlock x:Name="RangeLabel" Text="今日" FontSize="12" Foreground="#91A5AE" DockPanel.Dock="Left"/>
-      <TextBlock Text="本地记录" FontSize="10" Foreground="#667D87" HorizontalAlignment="Right"/>
+      <TextBlock x:Name="SourceLabel" Text="Codex + Antigravity" FontSize="10" Foreground="#667D87" HorizontalAlignment="Right"/>
      </DockPanel>
      <Grid>
       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -95,7 +106,7 @@ $script:Labels = @{today='今日'; week='近 7 天'; month='本月'; '30days'='�
      <TextBlock x:Name="CompactTokens" Text="— tokens" FontSize="23" FontWeight="SemiBold" VerticalAlignment="Center"/>
      <TextBlock x:Name="CompactCost" Grid.Column="1" Text="—" Foreground="#68E3BC" FontSize="23" FontWeight="SemiBold" VerticalAlignment="Center"/>
     </Grid>
-    <StackPanel Grid.Row="1" Margin="0,8,0,0">
+    <StackPanel x:Name="CodexQuotaSection" Grid.Row="1" Margin="0,8,0,8">
      <Border Height="1" Background="#2B383E" Margin="0,0,0,10"/>
      <Grid>
       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -111,8 +122,34 @@ $script:Labels = @{today='今日'; week='近 7 天'; month='本月'; '30days'='�
      <ProgressBar x:Name="SevenDayBar" Height="4" Minimum="0" Maximum="100" Value="0" Foreground="#68E3BC" Background="#29383E" BorderThickness="0" Margin="0,6,0,9"/>
      <TextBlock x:Name="QuotaStatus" Text="额度 · 正在读取" FontSize="9" Foreground="#91A5AE" TextTrimming="CharacterEllipsis"/>
     </StackPanel>
+    <StackPanel x:Name="AgSection" Grid.Row="2" Margin="0,2,0,0">
+     <Border Height="1" Background="#2B383E" Margin="0,0,0,8"/>
+     <Grid Margin="0,0,0,6">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <TextBlock Text="ANTIGRAVITY" FontSize="10" FontWeight="Bold" Foreground="#D5E8E3"/>
+      <TextBlock x:Name="AgStatus" Grid.Column="1" Text="等待查询" FontSize="9" Foreground="#91A5AE" TextTrimming="CharacterEllipsis"/>
+     </Grid>
+     <StackPanel x:Name="AgGroup0Panel" Margin="0,0,0,6">
+      <Grid>
+       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+       <TextBlock x:Name="AgGroup0Title" Text="等待额度数据…" FontSize="10.5" Foreground="#E1E9EB" TextTrimming="CharacterEllipsis"/>
+       <TextBlock x:Name="AgGroup0Reset" Grid.Column="1" Text="" FontSize="9.5" Foreground="#7D949E" Margin="6,0,0,0"/>
+      </Grid>
+      <ProgressBar x:Name="AgGroup0Bar" Height="3" Minimum="0" Maximum="100" Value="0" Foreground="#68E3BC" Background="#29383E" BorderThickness="0" Margin="0,4,0,0"/>
+     </StackPanel>
+     <StackPanel x:Name="AgGroup1Panel" Visibility="Collapsed" Margin="0,0,0,2">
+      <Grid>
+       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+       <TextBlock x:Name="AgGroup1Title" Text="" FontSize="10.5" Foreground="#E1E9EB" TextTrimming="CharacterEllipsis"/>
+       <TextBlock x:Name="AgGroup1Reset" Grid.Column="1" Text="" FontSize="9.5" Foreground="#7D949E" Margin="6,0,0,0"/>
+      </Grid>
+      <ProgressBar x:Name="AgGroup1Bar" Height="3" Minimum="0" Maximum="100" Value="0" Foreground="#68E3BC" Background="#29383E" BorderThickness="0" Margin="0,4,0,0"/>
+     </StackPanel>
+     <TextBlock x:Name="AgSummary" Text="" Visibility="Collapsed" FontSize="9.5" Foreground="#91A5AE" TextWrapping="Wrap" MaxHeight="34" Margin="0,2,0,4"/>
+     <Button x:Name="AgInstallButton" Content="下载安装 Antigravity CLI ↗" Visibility="Collapsed" HorizontalAlignment="Left" FontSize="10" Padding="0,2,6,2" Margin="0,0,0,2" Foreground="#79EAC5" ToolTip="便携包不内置 agy.exe；点击打开官方下载页或复制/执行安装命令"/>
+    </StackPanel>
    </Grid>
-   <DockPanel Grid.Row="2" VerticalAlignment="Bottom">
+   <DockPanel Grid.Row="3" VerticalAlignment="Bottom">
     <Button x:Name="DetailButton" Content="完整面板 ↗" FontSize="10" Padding="0,2,4,0" DockPanel.Dock="Right" Foreground="#80BAA9" HorizontalAlignment="Right"/>
     <TextBlock x:Name="StatusLine" Text="正在连接 · 5 秒刷新" FontSize="10" Foreground="#728992" VerticalAlignment="Bottom" TextTrimming="CharacterEllipsis"/>
    </DockPanel>
@@ -125,7 +162,7 @@ $script:Window = [Windows.Markup.XamlReader]::Load($reader)
 $script:AppIcon=if(Test-Path -LiteralPath $identityAssembly) { [Drawing.Icon]::ExtractAssociatedIcon($identityAssembly) } else { [Drawing.SystemIcons]::Information.Clone() }
 $script:Window.Icon=[Windows.Interop.Imaging]::CreateBitmapSourceFromHIcon($script:AppIcon.Handle,[Windows.Int32Rect]::Empty,[Windows.Media.Imaging.BitmapSizeOptions]::FromEmptyOptions())
 $script:UI = @{}
-foreach ($name in @('DragArea','StatusDot','MenuButton','HideButton','CloseButton','FullView','CompactView','RangeLabel','TokenValue','CostValue','InputValue','CacheValue','OutputValue','ModelLine','CoverageLine','CompactTokens','CompactCost','DetailButton','StatusLine','FiveHourValue','FiveHourReset','FiveHourBar','SevenDayValue','SevenDayReset','SevenDayBar','QuotaStatus')) {
+foreach ($name in @('DragArea','StatusDot','MenuButton','HideButton','CloseButton','TabBar','TabAllButton','TabCodexButton','TabAgButton','SourceLabel','FullView','CompactView','RangeLabel','TokenValue','CostValue','InputValue','CacheValue','OutputValue','ModelLine','CoverageLine','CompactTokens','CompactCost','DetailButton','StatusLine','CodexQuotaSection','FiveHourValue','FiveHourReset','FiveHourBar','SevenDayValue','SevenDayReset','SevenDayBar','QuotaStatus','AgSection','AgStatus','AgGroup0Panel','AgGroup0Title','AgGroup0Reset','AgGroup0Bar','AgGroup1Panel','AgGroup1Title','AgGroup1Reset','AgGroup1Bar','AgSummary','AgInstallButton')) {
     $script:UI[$name] = $script:Window.FindName($name)
 }
 if ($Validate) { Write-Output 'WPF XAML valid; controls loaded.'; exit 0 }
@@ -144,6 +181,7 @@ if (-not $SelfTest) {
     [IO.File]::WriteAllText((Join-Path $script:Root 'widget-error.log'),'')
 }
 $script:Worker = $null
+$script:AllowExit = $false
 $script:LastState = $null
 $script:LastRaw = ''
 $script:LastStatusText = ''
@@ -189,11 +227,49 @@ function Show-Widget {
     $script:Window.Show()
     $script:Window.Activate() | Out-Null
 }
+function Hide-ToTray {
+    try { Save-Settings } catch { }
+    $script:Window.Hide()
+}
+function Exit-Widget {
+    $script:AllowExit = $true
+    $script:Window.Close()
+}
+function Update-TabVisuals {
+    $map=@{all=$script:UI.TabAllButton; codex=$script:UI.TabCodexButton; antigravity=$script:UI.TabAgButton}
+    foreach ($key in $map.Keys) {
+        $btn=$map[$key]
+        if ([string]$script:Config.activeTab -eq $key) {
+            $btn.Background='#2D4148'; $btn.Foreground='#68E3BC'; $btn.FontWeight='SemiBold'
+        } else {
+            $btn.Background='Transparent'; $btn.Foreground='#8FA3AD'; $btn.FontWeight='Normal'
+        }
+    }
+}
 function Apply-View {
+    Update-TabVisuals
+    $tab=[string]$script:Config.activeTab
     if ($script:Config.compact) {
-        $script:UI.FullView.Visibility='Collapsed'; $script:UI.CompactView.Visibility='Visible'; $script:Window.Height=270
+        $script:UI.TabBar.Visibility='Collapsed'
+        $script:UI.FullView.Visibility='Collapsed'; $script:UI.CompactView.Visibility='Visible'
+        if ($tab -eq 'antigravity') {
+            $script:UI.CodexQuotaSection.Visibility='Collapsed'; $script:UI.AgSection.Visibility='Visible'
+        } else {
+            $script:UI.CodexQuotaSection.Visibility='Visible'; $script:UI.AgSection.Visibility='Collapsed'
+        }
+        $script:Window.Height=270
     } else {
-        $script:UI.FullView.Visibility='Visible'; $script:UI.CompactView.Visibility='Collapsed'; $script:Window.Height=430
+        $script:UI.TabBar.Visibility='Visible'
+        $script:UI.FullView.Visibility='Visible'; $script:UI.CompactView.Visibility='Collapsed'
+        if ($tab -eq 'codex') {
+            $script:UI.CodexQuotaSection.Visibility='Visible'; $script:UI.AgSection.Visibility='Collapsed'; $script:Window.Height=464
+        } elseif ($tab -eq 'antigravity') {
+            $script:UI.CodexQuotaSection.Visibility='Collapsed'; $script:UI.AgSection.Visibility='Visible'; $script:Window.Height=456
+        } elseif ($script:Config.antigravityEnabled) {
+            $script:UI.CodexQuotaSection.Visibility='Visible'; $script:UI.AgSection.Visibility='Visible'; $script:Window.Height=562
+        } else {
+            $script:UI.CodexQuotaSection.Visibility='Visible'; $script:UI.AgSection.Visibility='Collapsed'; $script:Window.Height=464
+        }
     }
     $script:UI.RangeLabel.Text = $script:Labels[$script:Config.period]
 }
@@ -204,28 +280,42 @@ function Get-StatisticsFilterKey {
 function Paint-State {
     $s=$script:LastState
     Paint-Quota $s.quota
+    Paint-AntigravityQuota $s.antigravityQuota
     if (-not $s) { return }
-    $script:UI.RangeLabel.Text=$script:Labels[$script:Config.period]+$(if ($null -ne $script:Config.collectionHomes) { ' · '+@($script:Config.collectionHomes).Count+'个目录' } else { ' · 全部目录' })
-    $samePeriod = $s.period -eq $script:Config.period -and (Get-StatisticsFilterKey) -eq $(if ($s.PSObject.Properties['filterKey']) { [string]$s.filterKey } else { '*' })
-    if ($null -ne $s.total -and $samePeriod) {
-        $script:UI.TokenValue.Text=Format-Tokens $s.total
-        $money='$'+([double]$s.usd).ToString('0.0000',[Globalization.CultureInfo]::InvariantCulture)
+    $tab=[string]$script:Config.activeTab
+    $view=if ($s.PSObject.Properties['views'] -and $null -ne $s.views -and $s.views.PSObject.Properties[$tab]) { $s.views.$tab } else { $s }
+    $script:UI.SourceLabel.Text=switch ($tab) {
+        'codex' { 'Codex 本地记录' }
+        'antigravity' { 'Antigravity 本地记录' }
+        default { 'Codex + Antigravity' }
+    }
+    $script:UI.RangeLabel.Text=if ($tab -eq 'antigravity') {
+        $script:Labels[$script:Config.period]+' · Antigravity'
+    } else {
+        $script:Labels[$script:Config.period]+$(if ($null -ne $script:Config.collectionHomes) { ' · '+@($script:Config.collectionHomes).Count+'个目录' } else { ' · 全部目录' })
+    }
+    $samePeriod = $s.period -eq $script:Config.period -and ($tab -eq 'antigravity' -or (Get-StatisticsFilterKey) -eq $(if ($s.PSObject.Properties['filterKey']) { [string]$s.filterKey } else { '*' }))
+    if ($null -ne $view.total -and $samePeriod) {
+        $script:UI.TokenValue.Text=Format-Tokens $view.total
+        $money='$'+([double]$view.usd).ToString('0.0000',[Globalization.CultureInfo]::InvariantCulture)
         $script:UI.CostValue.Text=$money
-        $script:UI.InputValue.Text=Format-Tokens $s.uncached
-        $script:UI.CacheValue.Text=Format-Tokens $s.cached
-        $script:UI.OutputValue.Text=Format-Tokens $s.output
-        $script:UI.CompactTokens.Text=(Format-Tokens $s.total)+' tokens'
+        $script:UI.InputValue.Text=Format-Tokens $view.uncached
+        $script:UI.CacheValue.Text=Format-Tokens $view.cached
+        $script:UI.OutputValue.Text=Format-Tokens $view.output
+        $script:UI.CompactTokens.Text=(Format-Tokens $view.total)+' tokens'
         $script:UI.CompactCost.Text=$money
-        $script:UI.TokenValue.ToolTip=([double]$s.total).ToString('N0')+' tokens'+$(if ($null -ne $script:Config.collectionHomes) { '（仅所选目录）' } else { '（全部目录）' })
-        $script:UI.ModelLine.Text=(@($s.models | Select-Object -First 2 | ForEach-Object {$_.name}) -join '  ·  ')
-        $script:UI.ModelLine.ToolTip=(@($s.models | ForEach-Object { $_.name+'  '+(Format-Tokens $_.tokens)+' tokens / $'+([double]$_.usd).ToString('0.4') }) -join "`n")
+        $scopeHint=switch ($tab) { 'codex' {'（仅 Codex 所选目录）'} 'antigravity' {'（仅 Antigravity 本地会话）'} default {'（Codex + Antigravity）'} }
+        $script:UI.TokenValue.ToolTip=([double]$view.total).ToString('N0')+' tokens'+$scopeHint
+        $script:UI.ModelLine.Text=(@($view.models | Select-Object -First 2 | ForEach-Object {$_.name}) -join '  ·  ')
+        $script:UI.ModelLine.ToolTip=(@($view.models | ForEach-Object { $_.name+'  '+(Format-Tokens $_.tokens)+' tokens / $'+([double]$_.usd).ToString('0.4') }) -join "`n")
         $coverage='价格覆盖率未知'
-        if ($null -ne $s.coverage) { $coverage='已计价 '+([double]$s.coverage*100).ToString('0.0')+'%' }
-        $script:UI.CoverageLine.Text=$coverage+' · '+ $(if ($s.warnings.Count) { $s.warnings -join ' / ' } else { '非订阅扣款' })
-        $script:UI.CoverageLine.ToolTip='价格表日期：'+$s.pricingDate+"`n费用为标准 API 等价估算；不使用订阅 Fast credits 倍率。`n"+($s.warnings -join "`n")
+        if ($null -ne $view.coverage) { $coverage='已计价 '+([double]$view.coverage*100).ToString('0.0')+'%' }
+        $viewWarnings=@($view.warnings | Where-Object { $_ })
+        $script:UI.CoverageLine.Text=$coverage+' · '+ $(if ($viewWarnings.Count) { $viewWarnings -join ' / ' } else { '非订阅扣款' })
+        $script:UI.CoverageLine.ToolTip='价格表日期：'+$view.pricingDate+"`n费用为标准 API 等价估算；不使用订阅 Fast credits 倍率。`n"+($viewWarnings -join "`n")
         $script:UI.CostValue.ToolTip=$script:UI.CoverageLine.ToolTip
         $script:UI.CompactCost.ToolTip=$script:UI.CoverageLine.Text+"`n"+$script:UI.CoverageLine.ToolTip
-        if ($null -ne $s.coverage -and [double]$s.coverage -eq 0 -and [double]$s.total -gt 0) {
+        if ($null -ne $view.coverage -and [double]$view.coverage -eq 0 -and [double]$view.total -gt 0) {
             $script:UI.CostValue.Text='未计价'; $script:UI.CompactCost.Text='未计价'
         }
     } elseif (-not $samePeriod) {
@@ -243,15 +333,15 @@ function Paint-State {
         $script:UI.StatusDot.Fill='#5EE5BB'
         $time=[TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([DateTime]::Parse($s.updatedAt).ToUniversalTime(),'China Standard Time').ToString('HH:mm:ss')
         $script:UI.StatusLine.Text=$script:Labels[$s.period]+' · '+$time+' · '+$script:Config.interval+'秒'
-        $script:UI.StatusLine.ToolTip='北京时间；统计随本地日志写入更新。' + "`n最近记录：" + $s.lastEvent
+        $script:UI.StatusLine.ToolTip='北京时间；统计随本地日志写入更新。' + "`n最近记录：" + $view.lastEvent
     } else {
         $script:UI.StatusDot.Fill='#D8AD69'
         $script:UI.StatusLine.Text='等待数据 · 保留上次记录'
         $script:UI.StatusLine.ToolTip= $(if ($s.error) { $s.error } elseif (-not $samePeriod) { '正在切换时间范围' } else { '采集器未更新，请检查本地日志和 Node.js' })
     }
-    if ($s.ok -and $s.warnings) {
+    if ($s.ok -and $view.warnings) {
         $script:UI.StatusDot.Fill='#D8AD69'
-        $script:UI.StatusLine.ToolTip+="`n"+($s.warnings -join "`n")
+        $script:UI.StatusLine.ToolTip+="`n"+($view.warnings -join "`n")
     }
 }
 
@@ -304,6 +394,153 @@ function Paint-Quota($quota) {
     }
     if ($quota.error) { $script:UI.QuotaStatus.ToolTip+="`n"+$quota.error; $script:UI.QuotaStatus.Foreground='#C5AD78' }
     else { $script:UI.QuotaStatus.Foreground='#91A5AE' }
+}
+
+function Format-RemainingCountdown([double]$resetsAt) {
+    $resetTime=([DateTime]'1970-01-01T00:00:00Z').ToUniversalTime().AddSeconds($resetsAt)
+    $remaining=$resetTime-[DateTime]::UtcNow
+    if ($remaining.TotalSeconds -le 0) { return @{ expired=$true; text='待更新'; time=$resetTime } }
+    if ($remaining.TotalDays -ge 1) { $text=([Math]::Floor($remaining.TotalDays)).ToString()+'天'+$remaining.Hours+'h后' }
+    elseif ($remaining.TotalHours -ge 1) { $text=([Math]::Floor($remaining.TotalHours)).ToString()+'h'+$remaining.Minutes+'m后' }
+    else { $text=([Math]::Max(1,[Math]::Ceiling($remaining.TotalMinutes))).ToString()+'m后' }
+    return @{ expired=$false; text=$text; time=$resetTime }
+}
+
+function Paint-AntigravityQuota($ag) {
+    if (-not $script:Config.antigravityEnabled) {
+        if ([string]$script:Config.activeTab -eq 'antigravity') {
+            $script:UI.AgGroup0Panel.Visibility='Collapsed'; $script:UI.AgGroup1Panel.Visibility='Collapsed'
+            $script:UI.AgStatus.Text='已关闭'
+            $script:UI.AgStatus.Foreground='#91A5AE'
+            $script:UI.AgSummary.Text='已在菜单中关闭 Antigravity 额度采集，可勾选开启'
+            $script:UI.AgSummary.Visibility='Visible'
+        }
+        return
+    }
+    $panels=@(@{panel=$script:UI.AgGroup0Panel;title=$script:UI.AgGroup0Title;reset=$script:UI.AgGroup0Reset;bar=$script:UI.AgGroup0Bar},
+              @{panel=$script:UI.AgGroup1Panel;title=$script:UI.AgGroup1Title;reset=$script:UI.AgGroup1Reset;bar=$script:UI.AgGroup1Bar})
+    foreach ($slot in $panels) {
+        $slot.panel.Visibility='Collapsed'
+        $slot.bar.Value=0; $slot.bar.Foreground='#60747D'
+        $slot.title.ToolTip=$null; $slot.reset.ToolTip=$null
+    }
+    $script:UI.AgSummary.Visibility='Collapsed'
+    $script:UI.AgSummary.Text=''
+    $script:UI.AgInstallButton.Visibility='Collapsed'
+    $script:UI.AgStatus.Foreground='#91A5AE'
+    $script:UI.AgStatus.ToolTip='通过已登录的 Antigravity CLI（agy usage --json）低频查询，独立于上方 token 日期范围。'
+
+    if ($null -eq $ag -or $ag.source -eq 'disabled') {
+        $script:UI.AgStatus.Text='正在查询'
+        $script:UI.AgSummary.Text='正在获取 Antigravity 额度…'
+        $script:UI.AgSummary.Visibility='Visible'
+        return
+    }
+    if ($ag.source -eq 'manual' -and @($ag.groups).Count -eq 0) {
+        $script:UI.AgStatus.Text='手动模式'
+        $script:UI.AgSummary.Text='点击「··· → 立即刷新」获取 Antigravity 额度'
+        $script:UI.AgSummary.Visibility='Visible'
+        return
+    }
+
+    $groups=@($ag.groups | Where-Object { $null -ne $_ })
+    if ($groups.Count -gt 0) {
+        $count=[Math]::Min(2,$groups.Count)
+        for ($i=0; $i -lt $count; $i++) {
+            $g=$groups[$i]; $slot=$panels[$i]
+            $slot.panel.Visibility='Visible'
+            $label=if ($g.shortName) { [string]$g.shortName } else { [string]$g.name }
+            $parts=@($label)
+            $tips=@([string]$g.name)
+            if ($g.description) { $tips+=[string]$g.description }
+            $maxUsed=0.0
+            $earliest=$null
+            $anyActiveWindow=$false
+            $anyExpired=$false
+            $allFullNoReset=$true
+
+            foreach ($wp in @(@{key='fiveHour';short='5h';long='5 小时'},@{key='weekly';short='周';long='周窗口'})) {
+                $b=$g.($wp.key)
+                if (-not $b -or $null -eq $b.remainingPercent) { continue }
+                $rem=[Math]::Max(0.0,[Math]::Min(100.0,[double]$b.remainingPercent))
+                $used=[Math]::Max(0.0,[Math]::Min(100.0,$(if ($null -ne $b.usedPercent) { [double]$b.usedPercent } else { 100.0-$rem })))
+                $expired=$false
+                $resetInfo=$null
+                if ($b.resetsAt -and [double]$b.resetsAt -gt 0) {
+                    $allFullNoReset=$false
+                    $resetInfo=Format-RemainingCountdown ([double]$b.resetsAt)
+                    $expired=$resetInfo.expired
+                    $bjTime=[TimeZoneInfo]::ConvertTimeBySystemTimeZoneId($resetInfo.time,'China Standard Time').ToString('MM-dd HH:mm')
+                    $tips+=($wp.long+'：剩余 '+$rem.ToString('0.#')+'% / 已用 '+$used.ToString('0.#')+'%（北京时间 '+$bjTime+$(if ($expired) {'，已过期'} else {''})+'）')
+                    if (-not $expired) {
+                        if ($null -eq $earliest -or [double]$b.resetsAt -lt $earliest.at) {
+                            $earliest=@{at=[double]$b.resetsAt; text=$resetInfo.text; tip=('北京时间 '+$bjTime)}
+                        }
+                    }
+                } else {
+                    $tips+=($wp.long+'：剩余 '+$rem.ToString('0.#')+'% / 已用 '+$used.ToString('0.#')+'%'+$(if ($rem -ge 100) {'（满额）'} else {'（重置时间未知）'}))
+                    if ($rem -lt 100) { $allFullNoReset=$false }
+                }
+
+                if ($expired) {
+                    $anyExpired=$true
+                    $parts+=($wp.short+'待更新')
+                } else {
+                    $anyActiveWindow=$true
+                    $parts+=($wp.short+'余'+$rem.ToString('0.#')+'%')
+                    if ($used -gt $maxUsed) { $maxUsed=$used }
+                }
+            }
+
+            $slot.title.Text=$parts -join ' · '
+            $slot.title.ToolTip=$tips -join "`n"
+            if ($null -ne $earliest) {
+                $slot.reset.Text=$earliest.text
+                $slot.reset.ToolTip=$earliest.tip
+            } elseif ($anyExpired -and -not $anyActiveWindow) {
+                $slot.reset.Text='等待更新'
+            } elseif ($allFullNoReset) {
+                $slot.reset.Text='满额'
+            } else {
+                $slot.reset.Text=''
+            }
+
+            if ($anyActiveWindow) {
+                $slot.bar.Value=$maxUsed
+                $slot.bar.Foreground=$(if ($maxUsed -ge 95) { '#F18484' } elseif ($maxUsed -ge 80) { '#E8BF76' } else { '#68E3BC' })
+            }
+        }
+    } else {
+        $missingAgy = ($ag.errorCode -eq 'AGY_NOT_FOUND' -or ([string]$ag.error -match '找不到 Antigravity CLI'))
+        if ($missingAgy) {
+            $script:UI.AgSummary.Text='未检测到 Antigravity CLI（本地 Token 统计仍可用）'
+            $script:UI.AgSummary.ToolTip=[string]$ag.error
+            $script:UI.AgSummary.Visibility='Visible'
+            $script:UI.AgInstallButton.Visibility='Visible'
+        } else {
+            $fallback=if ($ag.error) { [string]$ag.error } elseif ($ag.summaryText) { [string]$ag.summaryText } else { '暂无可用额度数据' }
+            $script:UI.AgSummary.Text=$fallback
+            $script:UI.AgSummary.ToolTip=$fallback
+            $script:UI.AgSummary.Visibility='Visible'
+        }
+    }
+
+    $stamp=$null
+    if ($ag.observedAt) { try { $stamp=[DateTime]::Parse($ag.observedAt).ToUniversalTime() } catch {} }
+    if ($stamp) {
+        $age=([DateTime]::UtcNow-$stamp).TotalSeconds
+        $time=[TimeZoneInfo]::ConvertTimeBySystemTimeZoneId($stamp,'China Standard Time').ToString('MM-dd HH:mm')
+        $intervalSec=[int]$script:Config.antigravityInterval
+        $stale=($intervalSec -gt 0 -and $age -gt ($intervalSec * 2 + 120))
+        $src=if ($ag.error -or $stale) { '上次' } else { '实时' }
+        $script:UI.AgStatus.Text=$src+' '+$time+$(if ($stale) {'（旧）'} else {''})
+    } else {
+        $script:UI.AgStatus.Text='未连接'
+    }
+    if ($ag.error) {
+        $script:UI.AgStatus.ToolTip+="`n"+[string]$ag.error
+        $script:UI.AgStatus.Foreground='#C5AD78'
+    }
 }
 
 function Resolve-CollectionHome([string]$path) {
@@ -402,13 +639,14 @@ function Add-MenuItem($parent,$header,$action,$value,$checked=$false) {
                 'interval' { $script:Config.interval=[int]$tag.value; Save-Settings; Request-Refresh }
                 'opacity' { $script:Config.opacity=[double]$tag.value; $script:Window.Opacity=$script:Config.opacity; Save-Settings }
                 'topmost' { $script:Config.topmost=-not $script:Config.topmost; $script:Window.Topmost=$script:Config.topmost; Save-Settings }
+                'agEnabled' { $script:Config.antigravityEnabled=-not $script:Config.antigravityEnabled; Apply-View; Save-Settings; Paint-State; Request-Refresh }
                 'compact' { $script:Config.compact=-not $script:Config.compact; Apply-View; Save-Settings }
                 'refresh' { Request-Refresh }
                 'web' { Open-Dashboard }
                 'pricing' { Open-Dashboard '#prices' }
                 'collectionHomes' { Show-CollectionSettings }
                 'displaySettings' { Show-DisplaySettings }
-                'quit' { $script:Window.Close() }
+                'quit' { Exit-Widget }
             }
             $eventArgs.Handled=$true
         })
@@ -424,6 +662,7 @@ function New-WidgetMenu {
     [void]$menu.Items.Add((New-Object Windows.Controls.Separator))
     [void](Add-MenuItem $menu '精简模式' 'compact' '' ([bool]$script:Config.compact))
     [void](Add-MenuItem $menu '始终置顶' 'topmost' '' ([bool]$script:Config.topmost))
+    [void](Add-MenuItem $menu 'Antigravity 额度' 'agEnabled' '' ([bool]$script:Config.antigravityEnabled))
     [void](Add-MenuItem $menu '透明度与刷新设置…' 'displaySettings' '')
     [void]$menu.Items.Add((New-Object Windows.Controls.Separator))
     [void](Add-MenuItem $menu '立即刷新' 'refresh' '')
@@ -442,14 +681,60 @@ function Show-Menu {
     $script:DragStart=$null; $script:OpenMenu=$menu; $menu.IsOpen=$true
 }
 
+function Show-AgyInstallGuide {
+    $installUrl='https://antigravity.google/docs/install?tab=cli'
+    $proxy=([string]$script:Config.antigravityProxy).Trim()
+    $cmd=if ($proxy) {
+        $normalized=if ($proxy.Contains('://')) { $proxy } else { 'http://'+$proxy }
+        "[Net.WebRequest]::DefaultWebProxy=New-Object Net.WebProxy('$normalized'); `$PSDefaultParameterValues['Invoke-RestMethod:Proxy']='$normalized'; `$PSDefaultParameterValues['Invoke-WebRequest:Proxy']='$normalized'; irm https://antigravity.google/cli/install.ps1 | iex"
+    } else {
+        'irm https://antigravity.google/cli/install.ps1 | iex'
+    }
+    $dialog=New-Object Windows.Window
+    $dialog.ShowInTaskbar=$false
+    $dialog.Title='下载安装 Antigravity CLI'
+    $dialog.Width=540; $dialog.Height=300; $dialog.ResizeMode='NoResize'
+    $dialog.WindowStartupLocation='CenterOwner'; $dialog.Owner=$script:Window
+    $dialog.Background='#192328'; $dialog.Foreground='#F3F6F7'; $dialog.FontFamily='Microsoft YaHei UI'
+    $panel=New-Object Windows.Controls.StackPanel; $panel.Margin='20'; $dialog.Content=$panel
+    $info=New-Object Windows.Controls.TextBlock
+    $info.Text='便携包不内置 agy.exe。未安装仍可正常统计本地 Antigravity Token 与估算费用；安装并登录 agy 后即可采集实时 5 小时 / 周额度。'
+    $info.TextWrapping='Wrap'; $info.Margin='0,0,0,10'; [void]$panel.Children.Add($info)
+    $label=New-Object Windows.Controls.TextBlock; $label.Text='官方 PowerShell 安装命令：'; $label.Foreground='#91A5AE'; $label.Margin='0,0,0,4'; [void]$panel.Children.Add($label)
+    $box=New-Object Windows.Controls.TextBox; $box.Text=$cmd; $box.IsReadOnly=$true; $box.TextWrapping='Wrap'; $box.Height=62; $box.Padding='6'; $box.Background='#121A1D'; $box.Foreground='#E1E9EB'; $box.VerticalScrollBarVisibility='Auto'; [void]$panel.Children.Add($box)
+    $hint=New-Object Windows.Controls.TextBlock; $hint.Text='安装完成后如未自动登录，请在终端运行 agy login。'; $hint.Foreground='#8FA3AD'; $hint.FontSize=11; $hint.Margin='0,8,0,12'; [void]$panel.Children.Add($hint)
+    $row=New-Object Windows.Controls.StackPanel; $row.Orientation='Horizontal'; [void]$panel.Children.Add($row)
+    $openBtn=New-Object Windows.Controls.Button; $openBtn.Content='打开官方下载页 ↗'; $openBtn.Padding='10,6'; [void]$row.Children.Add($openBtn)
+    $copyBtn=New-Object Windows.Controls.Button; $copyBtn.Content='复制安装命令'; $copyBtn.Padding='10,6'; $copyBtn.Margin='8,0,0,0'; [void]$row.Children.Add($copyBtn)
+    $runBtn=New-Object Windows.Controls.Button; $runBtn.Content='打开终端执行安装'; $runBtn.Padding='10,6'; $runBtn.Margin='8,0,0,0'; [void]$row.Children.Add($runBtn)
+    $status=New-Object Windows.Controls.TextBlock; $status.Text=''; $status.Foreground='#68E3BC'; $status.FontSize=11; $status.Margin='0,10,0,0'; [void]$panel.Children.Add($status)
+    $script:AgyGuideState=@{url=$installUrl;cmd=$cmd;status=$status;dialog=$dialog}
+    $openBtn.Add_Click({
+        try { Start-Process $script:AgyGuideState.url; $script:AgyGuideState.status.Text='已在浏览器打开官方下载页。' }
+        catch { $script:AgyGuideState.status.Text=$_.Exception.Message }
+    })
+    $copyBtn.Add_Click({
+        try { [Windows.Clipboard]::SetText($script:AgyGuideState.cmd); $script:AgyGuideState.status.Text='已复制安装命令到剪贴板。' }
+        catch { $script:AgyGuideState.status.Text=$_.Exception.Message }
+    })
+    $runBtn.Add_Click({
+        try {
+            $scriptCmd=$script:AgyGuideState.cmd+"; Write-Host ''; Write-Host '安装完成后可运行 agy login 检查登录状态，然后回到悬浮窗点击「立即刷新」。' -ForegroundColor Cyan"
+            Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoExit','-ExecutionPolicy','Bypass','-Command',$scriptCmd) | Out-Null
+            $script:AgyGuideState.status.Text='已打开 PowerShell 窗口执行安装。'
+        } catch { $script:AgyGuideState.status.Text=$_.Exception.Message }
+    })
+    [void]$dialog.ShowDialog()
+}
+
 function Show-DisplaySettings {
     $dialog=New-Object Windows.Window
     $dialog.ShowInTaskbar=$false
-    $dialog.Title='透明度与刷新'; $dialog.Width=330; $dialog.Height=260
+    $dialog.Title='透明度与刷新'; $dialog.Width=330; $dialog.Height=410
     $dialog.ResizeMode='NoResize'; $dialog.WindowStartupLocation='CenterOwner'; $dialog.Owner=$script:Window
     $dialog.Background='#192328'; $dialog.Foreground='#F3F6F7'; $dialog.FontFamily='Microsoft YaHei UI'
     $panel=New-Object Windows.Controls.StackPanel; $panel.Margin='20'; $dialog.Content=$panel
-    foreach ($caption in @('不透明度','自动刷新间隔')) {
+    foreach ($caption in @('不透明度','自动刷新间隔','Antigravity 刷新')) {
         $label=New-Object Windows.Controls.TextBlock; $label.Text=$caption; $label.Margin='0,0,0,6'; [void]$panel.Children.Add($label)
         $field=New-Object Windows.Controls.ComboBox; $field.Margin='0,0,0,12'; $field.Padding='5'
         if ($caption -eq '不透明度') {
@@ -459,20 +744,33 @@ function Show-DisplaySettings {
             }
             if ($field.SelectedIndex -lt 0) { $field.SelectedIndex=0 }
             $script:OpacityField=$field
-        } else {
+        } elseif ($caption -eq '自动刷新间隔') {
             foreach ($seconds in @(5,15,30)) {
                 $option=New-Object Windows.Controls.ComboBoxItem; $option.Content=$seconds.ToString()+' 秒'; $option.Tag=$seconds
                 [void]$field.Items.Add($option); if ($script:Config.interval -eq $seconds) { $field.SelectedItem=$option }
             }
+            if ($field.SelectedIndex -lt 0) { $field.SelectedIndex=0 }
             $script:IntervalField=$field
+        } else {
+            foreach ($pair in @(@{label='仅手动刷新';value=0},@{label='5 分钟';value=300},@{label='10 分钟';value=600},@{label='15 分钟';value=900},@{label='30 分钟';value=1800})) {
+                $option=New-Object Windows.Controls.ComboBoxItem; $option.Content=$pair.label; $option.Tag=$pair.value
+                [void]$field.Items.Add($option); if ([int]$script:Config.antigravityInterval -eq $pair.value) { $field.SelectedItem=$option }
+            }
+            if ($field.SelectedIndex -lt 0) { $field.SelectedIndex=2 }
+            $script:AgIntervalField=$field
         }
         [void]$panel.Children.Add($field)
     }
+    $proxyLabel=New-Object Windows.Controls.TextBlock; $proxyLabel.Text='Antigravity 代理（选填，如 http://127.0.0.1:11223）'; $proxyLabel.Margin='0,0,0,6'; $proxyLabel.TextWrapping='Wrap'; [void]$panel.Children.Add($proxyLabel)
+    $proxyField=New-Object Windows.Controls.TextBox; $proxyField.Margin='0,0,0,12'; $proxyField.Padding='5'; $proxyField.Text=[string]$script:Config.antigravityProxy; [void]$panel.Children.Add($proxyField)
+    $script:AgProxyField=$proxyField
     $save=New-Object Windows.Controls.Button; $save.Content='保存'; $save.Padding='8'; [void]$panel.Children.Add($save)
     $script:DisplayDialog=$dialog
     $save.Add_Click({
         $script:Config.opacity=[double]$script:OpacityField.SelectedItem.Tag
         $script:Config.interval=[int]$script:IntervalField.SelectedItem.Tag
+        $script:Config.antigravityInterval=[int]$script:AgIntervalField.SelectedItem.Tag
+        $script:Config.antigravityProxy=$script:AgProxyField.Text.Trim()
         $script:Window.Opacity=$script:Config.opacity
         Save-Settings; Request-Refresh; $script:DisplayDialog.Close()
     })
@@ -503,6 +801,8 @@ if ($SelfTest) {
     $script:LastState=Get-Content -LiteralPath $script:StatePath -Raw -Encoding UTF8 | ConvertFrom-Json
     $script:Config.period=$script:LastState.period
     $script:Config.compact=$false
+    $script:Config.activeTab='all'
+    $script:Config.antigravityEnabled=$true
     Apply-View; Paint-State
     if ($script:UI.TokenValue.Text -eq '—') { throw 'Live token values were not rendered.' }
     function Export-Preview($file) {
@@ -524,7 +824,7 @@ if ($SelfTest) {
     $timeItems=@($testMenu.Items | Where-Object { $_ -is [Windows.Controls.MenuItem] -and $_.Tag.action -eq 'period' })
     if ($timeItems.Count -ne 4 -or @($testMenu.Items | Where-Object { $_ -is [Windows.Controls.MenuItem] -and $_.HasItems }).Count -ne 0) { throw 'Menu must expose all time ranges without left/right cascading popups.' }
     if (-not (Test-WindowDragSource $script:UI.TokenValue) -or -not (Test-WindowDragSource $script:UI.CoverageLine)) { throw 'Body and footer must allow window dragging.' }
-    foreach ($buttonName in @('MenuButton','HideButton','CloseButton','DetailButton')) {
+    foreach ($buttonName in @('MenuButton','HideButton','CloseButton','DetailButton','TabAllButton','TabCodexButton','TabAgButton','AgInstallButton')) {
         $button=$script:UI[$buttonName]; [void]$button.ApplyTemplate()
         $buttonSurface=$button.Template.FindName('ButtonBorder',$button)
         if ((Test-WindowDragSource $button) -or (Test-WindowDragSource $buttonSurface)) { throw 'Interactive buttons must not start window dragging.' }
@@ -555,15 +855,67 @@ if ($SelfTest) {
     if ($script:UI.FiveHourValue.Text -notmatch '未提供') { throw 'Missing quota appeared as zero usage.' }
     $testQuota.sevenDay.resetsAt=1; Paint-Quota $testQuota
     if ($script:UI.SevenDayValue.Text -notmatch '过期') { throw 'Expired quota snapshot was displayed as current.' }
-    Write-Output ('WPF data, quota, flat menu, body dragging and button exclusion checks passed. Tokens: '+$originalTokens)
+    $testAg=[pscustomobject]@{
+        enabled=$true; source='live'; observedAt=[DateTime]::UtcNow.ToString('o')
+        groups=@(
+            [pscustomobject]@{
+                name='Gemini Models'; shortName='Gemini'; description='Gemini Neon, Carbon'
+                fiveHour=[pscustomobject]@{remainingPercent=90.1;usedPercent=9.9;resetsAt=$resetFuture}
+                weekly=[pscustomobject]@{remainingPercent=89.6;usedPercent=10.4;resetsAt=$resetFuture+86400}
+            },
+            [pscustomobject]@{
+                name='Claude and GPT models'; shortName='Claude/GPT'; description='Claude Opus 5.5'
+                fiveHour=[pscustomobject]@{remainingPercent=100;usedPercent=0;resetsAt=$null}
+                weekly=[pscustomobject]@{remainingPercent=100;usedPercent=0;resetsAt=$null}
+            }
+        )
+    }
+    $script:Config.compact=$false; $script:Config.activeTab='all'; $script:Config.antigravityEnabled=$true; Apply-View
+    if ($script:UI.AgSection.Visibility -ne 'Visible' -or $script:Window.Height -ne 562) { throw 'Antigravity section did not expand widget height.' }
+    Paint-AntigravityQuota $testAg
+    if ($script:UI.AgGroup0Title.Text -notmatch 'Gemini' -or $script:UI.AgGroup0Title.Text -notmatch '90\.1%' -or $script:UI.AgGroup1Reset.Text -ne '满额' -or $script:UI.AgInstallButton.Visibility -ne 'Collapsed') { throw 'Antigravity groups were not rendered correctly.' }
+    $testAgMissing=[pscustomobject]@{enabled=$true;source='unavailable';observedAt=$null;groups=@();error='找不到 Antigravity CLI';errorCode='AGY_NOT_FOUND'}
+    Paint-AntigravityQuota $testAgMissing
+    if ($script:UI.AgInstallButton.Visibility -ne 'Visible') { throw 'Missing agy CLI must expose download button.' }
+    $testAgError=[pscustomobject]@{enabled=$true;source='live';observedAt=[DateTime]::UtcNow.ToString('o');groups=$testAg.groups;error='测试网络超时'}
+    Paint-AntigravityQuota $testAgError
+    if ($script:UI.AgGroup0Panel.Visibility -ne 'Visible' -or $script:UI.AgStatus.Text -notmatch '上次') { throw 'Antigravity error did not preserve previous groups.' }
+    $testAgExpired=[pscustomobject]@{
+        enabled=$true; source='live'; observedAt=[DateTime]::UtcNow.ToString('o')
+        groups=@([pscustomobject]@{name='Gemini Models';shortName='Gemini';fiveHour=[pscustomobject]@{remainingPercent=50;usedPercent=50;resetsAt=1};weekly=$null})
+    }
+    Paint-AntigravityQuota $testAgExpired
+    if ($script:UI.AgGroup0Title.Text -notmatch '待更新') { throw 'Expired Antigravity bucket was not marked stale.' }
+    $script:Config.activeTab='codex'; Apply-View
+    if ($script:UI.CodexQuotaSection.Visibility -ne 'Visible' -or $script:UI.AgSection.Visibility -ne 'Collapsed' -or $script:Window.Height -ne 464) { throw 'Codex tab layout failed.' }
+    $script:Config.activeTab='antigravity'; Apply-View; Paint-State
+    if ($script:UI.CodexQuotaSection.Visibility -ne 'Collapsed' -or $script:UI.AgSection.Visibility -ne 'Visible' -or $script:Window.Height -ne 456) { throw 'Antigravity tab layout failed.' }
+    Export-Preview 'preview-ag.png'
+    $script:Config.activeTab='all'; $script:Config.antigravityEnabled=$false; Apply-View
+    if ($script:UI.AgSection.Visibility -ne 'Collapsed' -or $script:Window.Height -ne 464) { throw 'Disabling Antigravity section did not restore height.' }
+    if ([Windows.Controls.Grid]::GetColumn($script:UI.TabAgButton) -ne 0 -or
+        [Windows.Controls.Grid]::GetColumn($script:UI.TabCodexButton) -ne 1 -or
+        [Windows.Controls.Grid]::GetColumn($script:UI.TabAllButton) -ne 2) { throw 'Tab order must be Antigravity, Codex, 全部.' }
+    if ($script:AllowExit -ne $false) { throw 'AllowExit must default to false so close hides to tray.' }
+    Write-Output ('WPF data, tabs, quota, antigravity quota, flat menu, body dragging and button exclusion checks passed. Tokens: '+$originalTokens)
     exit 0
 }
 
 $script:UI.MenuButton.Add_Click({ Show-Menu })
+$script:UI.TabAllButton.Add_Click({ $script:Config.activeTab='all'; Apply-View; Save-Settings; Paint-State })
+$script:UI.TabCodexButton.Add_Click({ $script:Config.activeTab='codex'; Apply-View; Save-Settings; Paint-State })
+$script:UI.TabAgButton.Add_Click({ $script:Config.activeTab='antigravity'; Apply-View; Save-Settings; Paint-State })
 $script:Window.Add_MouseRightButtonUp({ param($sender,$eventArgs) Show-Menu; $eventArgs.Handled=$true })
 $script:UI.DetailButton.Add_Click({ Open-Dashboard })
-$script:UI.CloseButton.Add_Click({ $script:Window.Close() })
-$script:UI.HideButton.Add_Click({ $script:Window.Hide() })
+$script:UI.AgInstallButton.Add_Click({ Show-AgyInstallGuide })
+$script:UI.CloseButton.Add_Click({ Hide-ToTray })
+$script:UI.HideButton.Add_Click({ Hide-ToTray })
+$script:Window.Add_Closing({ param($sender,$eventArgs)
+    if (-not $script:AllowExit) {
+        $eventArgs.Cancel = $true
+        Hide-ToTray
+    }
+})
 $script:DragStart=$null
 $script:Window.Add_PreviewMouseLeftButtonDown({ param($sender,$eventArgs)
     $script:DragStart=$null
@@ -587,10 +939,11 @@ $script:Tray=New-Object System.Windows.Forms.NotifyIcon
 $script:Tray.Icon=$script:AppIcon
 $script:Tray.Text='codex-usage-monitor'; $script:Tray.Visible=$true
 $script:Tray.Add_DoubleClick({ Show-Widget })
+$script:Tray.Add_MouseClick({ param($sender,$eventArgs) if ($eventArgs.Button -eq [System.Windows.Forms.MouseButtons]::Left) { Show-Widget } })
 $trayMenu=New-Object System.Windows.Forms.ContextMenuStrip
 $showItem=$trayMenu.Items.Add('显示悬浮窗'); $showItem.Add_Click({ Show-Widget })
 $webItem=$trayMenu.Items.Add('完整面板'); $webItem.Add_Click({ Open-Dashboard })
-$quitItem=$trayMenu.Items.Add('退出'); $quitItem.Add_Click({ $script:Window.Close() })
+$quitItem=$trayMenu.Items.Add('退出'); $quitItem.Add_Click({ Exit-Widget })
 $script:Tray.ContextMenuStrip=$trayMenu
 
 Apply-View

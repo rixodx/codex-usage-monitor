@@ -11,14 +11,26 @@ td:first-child,th:first-child{text-align:left}p,th,label{color:#a4bdb9}input,but
 #update{max-width:none}button:disabled{opacity:.6;cursor:wait}
 .price-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px}
 #result{color:#79eac5}
+.tabs{display:inline-flex;gap:4px;background:#172124;padding:3px;border-radius:8px;margin-bottom:12px}
+.tabs button{display:inline-block;max-width:none;border:0;background:transparent;color:#9bb3b0;padding:6px 14px;border-radius:6px;font-size:13px}
+.tabs button.active{background:#294045;color:#79eac5;font-weight:600}
 </style>
-<header><h1>Codex 用量</h1><span id="stamp"></span><a href="#prices">模型定价</a></header>
-<section><strong id="tokens">读取中…</strong><p id="details"></p>
+<header><h1>用量监控</h1><span id="stamp"></span><a href="#antigravity">Antigravity 额度</a><a href="#prices">模型定价</a></header>
+<section><div class="tabs" role="tablist" aria-label="来源切换">
+<button type="button" data-tab="antigravity">Antigravity</button>
+<button type="button" data-tab="codex">Codex</button>
+<button type="button" data-tab="all">全部</button>
+</div><strong id="tokens">读取中…</strong><p id="details"></p>
 <table><thead><tr><th>模型</th><th>Token</th><th>未计价</th><th>估算费用</th></tr></thead><tbody id="rows"></tbody></table>
 <p id="warnings"></p></section>
+<section id="antigravity"><h2>Antigravity 额度</h2>
+<p id="ag-status">读取中…</p>
+<table><thead><tr><th>模型池</th><th>5 小时窗口</th><th>周窗口</th><th>包含模型</th></tr></thead><tbody id="ag-rows"></tbody></table>
+<p id="ag-note"></p>
+<p id="ag-install" hidden>未检测到 Antigravity CLI（便携包不内置 agy.exe，本地 Token 统计仍可用）。<a href="https://antigravity.google/docs/install?tab=cli" target="_blank" rel="noopener noreferrer">下载安装 Antigravity CLI ↗</a> <button type="button" id="copy-agy" style="display:inline-block;max-width:none;padding:4px 10px;margin-left:8px">复制安装命令</button><span id="copy-agy-msg" style="margin-left:8px;color:#79eac5"></span></p></section>
 <section id="prices"><h2>模型定价</h2>
 <div class="price-actions"><button type="button" id="update" disabled>联网更新价格</button><span id="source"></span></div>
-<p>仅点击更新时访问 Models.dev 的 OpenAI 价格表。未匹配的模型沿用原价，自定义单价始终优先。</p>
+<p>仅点击更新时访问 Models.dev 的 OpenAI / Google / Anthropic 价格表。未匹配的模型沿用原价，自定义单价始终优先。</p>
 <p id="result" role="status"></p>
 <p>可直接修改下方单价（美元 / 百万 Token）。自定义价格适用于所有上下文长度，恢复默认后使用联网价或内置价。</p>
 <form id="editor"><label>模型<input id="model" list="names" required value="gpt-6.3-astra"></label><datalist id="names"></datalist>
@@ -28,19 +40,79 @@ td:first-child,th:first-child{text-align:left}p,th,label{color:#a4bdb9}input,but
 const el=id=>document.getElementById(id);
 const fields=[...document.querySelectorAll('form input')].slice(1);
 fields.forEach(x=>{x.type='number';x.step='0.001';x.min=0});
+function formatBucket(b){
+ if(!b) return '未提供';
+ const nowSec=Date.now()/1000;
+ if(b.resetsAt && b.resetsAt<=nowSec) return '快照已过期（上次剩余 '+b.remainingPercent.toFixed(1)+'%）';
+ const reset=b.resetsAt ? new Date(b.resetsAt*1000).toLocaleString('zh-CN',{hour12:false}) : (b.remainingPercent>=100 ? '满额' : '重置时间未知');
+ return '剩余 '+b.remainingPercent.toFixed(1)+'% / 已用 '+b.usedPercent.toFixed(1)+'%（'+reset+'）';
+}
+function renderAntigravity(ag){
+ const status=el('ag-status'), rows=el('ag-rows'), note=el('ag-note');
+ rows.replaceChildren(); note.textContent='';
+ if(!ag){ status.textContent='等待首次查询…'; return; }
+ if(ag.enabled===false || ag.source==='disabled'){ status.textContent='已在悬浮窗菜单中关闭 Antigravity 额度采集'; return; }
+ if(ag.source==='manual' && !(ag.groups||[]).length){ status.textContent='当前为仅手动刷新模式，请在悬浮窗点击「立即刷新」获取。'; return; }
+ const stamp=ag.observedAt ? new Date(ag.observedAt).toLocaleString('zh-CN',{hour12:false}) : '';
+ const label=ag.source==='live' ? '实时查询' : '暂无可用数据';
+ status.textContent=label+(stamp ? ' · '+stamp : '');
+ const installBox=el('ag-install');
+ const missingAgy=ag && !(ag.groups||[]).length && (ag.errorCode==='AGY_NOT_FOUND' || String(ag.error||'').includes('找不到 Antigravity CLI'));
+ if(installBox) installBox.hidden=!missingAgy;
+ if(ag.error) note.textContent='最近查询提示：'+ag.error;
+ else if(ag.summaryText) note.textContent=ag.summaryText;
+ for(const g of (ag.groups||[])){
+  const row=rows.insertRow();
+  const modelsText=(g.description||'').replace(/^Models within this group:\s*/i,'');
+  for(const v of [g.name,formatBucket(g.fiveHour),formatBucket(g.weekly),modelsText||'—']) row.insertCell().textContent=v;
+ }
+}
+let lastStats=null;
+let activeTab='all';
+try{
+ const saved=localStorage.getItem('usageMonitorTab');
+ if(['all','codex','antigravity'].includes(saved)) activeTab=saved;
+}catch{}
+function paintTabButtons(){
+ document.querySelectorAll('.tabs button').forEach(btn=>btn.classList.toggle('active',btn.dataset.tab===activeTab));
+}
+function updateModelSuggestions(){
+ const names=new Set([...Object.keys(prices.defaults||{}),...Object.keys(prices.custom||{})]);
+ const allModels=(lastStats&&lastStats.views&&lastStats.views.all&&lastStats.views.all.models)||[];
+ for(const m of allModels) if(m&&m.name) names.add(String(m.name).toLowerCase());
+ el('names').replaceChildren(...[...names].sort().map(k=>new Option(k,k)));
+}
+function renderUsage(s){
+ if(!s) return;
+ const view=(s.views&&s.views[activeTab])||s;
+ const label=({all:'全部来源',codex:'Codex',antigravity:'Antigravity'})[activeTab]||'全部来源';
+ el('stamp').textContent=({today:'今天',week:'近 7 天',month:'本月','30days':'近 30 天'})[s.period]+' · '+new Date(s.updatedAt).toLocaleTimeString();
+ el('tokens').textContent=(view.total||0).toLocaleString()+' tokens';
+ el('details').textContent=label+' · '+(view.sessions||0)+' 个会话 · 标准 API 估算 $'+Number(view.usd||0).toFixed(4)+' · 跟随悬浮窗的时间筛选';
+ el('rows').replaceChildren();
+ for(const m of (view.models||[])){
+  const row=el('rows').insertRow();
+  for(const v of [m.name,m.tokens.toLocaleString(),m.unpriced.toLocaleString(),m.unpriced===m.tokens?'未计价':'$'+m.usd.toFixed(4)]) row.insertCell().textContent=v;
+ }
+ el('warnings').textContent=(view.warnings||[]).join(' · ');
+ renderAntigravity(s.antigravityQuota);
+}
+document.querySelectorAll('.tabs button').forEach(btn=>{
+ btn.onclick=()=>{
+  activeTab=btn.dataset.tab;
+  try{localStorage.setItem('usageMonitorTab',activeTab);}catch{}
+  paintTabButtons();
+  renderUsage(lastStats);
+ };
+});
+paintTabButtons();
 async function refresh(){
  try{
  const s=await (await fetch('/stats')).json();
  if(!s.ok) throw Error();
- el('stamp').textContent=({today:'今天',week:'近 7 天',month:'本月','30days':'近 30 天'})[s.period]+' · '+new Date(s.updatedAt).toLocaleTimeString();
- el('tokens').textContent=s.total.toLocaleString()+' tokens';
- el('details').textContent=s.sessions+' 个会话 · 标准 API 估算 $'+s.usd.toFixed(4)+' · 跟随悬浮窗的目录和时间筛选';
- el('rows').replaceChildren();
- for(const m of s.models){
- const row=el('rows').insertRow();
- for(const v of [m.name,m.tokens.toLocaleString(),m.unpriced.toLocaleString(),m.unpriced===m.tokens?'未计价':'$'+m.usd.toFixed(4)]) row.insertCell().textContent=v;
- }
- el('warnings').textContent=s.warnings.join(' · ');
+ lastStats=s;
+ renderUsage(s);
+ updateModelSuggestions();
  }catch{el('stamp').textContent='暂停更新，请从悬浮窗重新打开'}
 }
 let prices={custom:{},defaults:{},long:{}};
@@ -53,7 +125,7 @@ function fill(){
 async function load(){
  prices=await (await fetch('/prices')).json();
  el('source').textContent=prices.warning||(prices.updatedAt?'上次同步 '+new Date(prices.updatedAt).toLocaleString():'内置价格 · '+prices.date);
- el('names').replaceChildren(...Object.keys({...prices.defaults,...prices.custom}).map(k=>new Option(k,k)));
+ updateModelSuggestions();
  fill();
 }
 async function save(reset){
@@ -85,6 +157,14 @@ el('update').onclick=async()=>{
 };
 el('editor').onsubmit=e=>{e.preventDefault();save(false)};
 el('reset').onclick=()=>save(true);
+const copyAgyBtn=el('copy-agy');
+if(copyAgyBtn) copyAgyBtn.onclick=async()=>{
+ const msg=el('copy-agy-msg');
+ try{
+  await navigator.clipboard.writeText('irm https://antigravity.google/cli/install.ps1 | iex');
+  msg.textContent='已复制命令';
+ }catch{msg.textContent='请运行: irm https://antigravity.google/cli/install.ps1 | iex';}
+};
 el('model').oninput=fill;
 refresh();setInterval(refresh,5000);load().then(()=>el('update').disabled=false).catch(()=>el('result').textContent='价格读取失败，请检查 prices.json 或重新打开面板。');
 </script></html>

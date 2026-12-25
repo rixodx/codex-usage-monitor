@@ -21,8 +21,8 @@ async function startDashboard(snapshot,file,write,request=fetch) {
       if (req.method==='GET' && req.url==='/stats') {
         const state=snapshot();
         if (!state) return res.writeHead(503).end();
-        const {models,total,usd,period,updatedAt,sessions,warnings,unpriced,ok}=state;
-        return res.end(JSON.stringify({models,total,usd,period,updatedAt,sessions,warnings,unpriced,ok}));
+        const {models,total,usd,period,updatedAt,sessions,warnings,unpriced,ok,quota,antigravityQuota,views}=state;
+        return res.end(JSON.stringify({models,total,usd,period,updatedAt,sessions,warnings,unpriced,ok,quota,antigravityQuota,views}));
       }
       if (req.url==='/prices/update' && req.method==='POST') {
         if (req.headers.origin!==url) return res.writeHead(403).end();

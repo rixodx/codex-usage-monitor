@@ -3,7 +3,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { QuotaProvider } = require('./quota');
-const { LocalBackend, configuredHomes } = require('./backend');
+const { AntigravityQuotaProvider } = require('./antigravity-quota');
+const { LocalBackend, configuredHomes, configuredAntigravityHomes } = require('./backend');
 const { catalog, readPrices, loadBase } = require('./pricing');
 const { startDashboard } = require('./dashboard');
 const { selectionKey, filterStatistics } = require('./directory-stats');
@@ -65,16 +66,27 @@ function collect(config, backend, priceFile, now=new Date()) {
   const homes=configuredHomes(config);
   const selected=config.collectionHomes ?? homes;
   const warnings=backend.scan(homes);
+  const agHomes=typeof backend.scanAntigravity === 'function' ? configuredAntigravityHomes(config) : [];
+  const agWarnings=agHomes.length ? backend.scanAntigravity(agHomes) : [];
   const base=loadBase(priceFile);
   if (base.warning) warnings.push(base.warning);
   let pricing;
   try { pricing=catalog(readPrices(priceFile),base); }
   catch { pricing=catalog({},base); warnings.push('自定义价格无效，使用默认价格'); }
-  const events=backend.events(bounds(period,now),selected);
-  const {summary,report}=filterStatistics(events,pricing,selected);
-  const result=summarize(summary,report,{status:{last_scan:new Date().toISOString()},version:'local'},period);
-  result.warnings.push(...warnings);
-  return {...result,filterKey:selectionKey(config.collectionHomes),directoryFilter:selected};
+  const range=bounds(period,now);
+  const scanStamp=new Date().toISOString();
+  const buildView=(events,filterHomes,extraWarnings)=>{
+    const {summary,report}=filterStatistics(events,pricing,filterHomes);
+    const view=summarize(summary,report,{status:{last_scan:scanStamp},version:'local'},period);
+    view.warnings=[...new Set([...view.warnings,...extraWarnings])];
+    return view;
+  };
+  const codexEvents=backend.events(range,selected,'codex');
+  const agEvents=agHomes.length ? backend.events(range,agHomes,'antigravity') : [];
+  const codexView=buildView(codexEvents,selected,warnings);
+  const antigravityView=buildView(agEvents,agHomes,agWarnings);
+  const allView=buildView([...codexEvents,...agEvents],[...selected,...agHomes],[...warnings,...agWarnings]);
+  return {...codexView,filterKey:selectionKey(config.collectionHomes),directoryFilter:selected,views:{all:allView,codex:codexView,antigravity:antigravityView}};
 }
 
 let writeSequence = 0;
@@ -111,7 +123,9 @@ async function main() {
   let previous = null;
   let stopping = false;
   let currentConfig = {};
+  let forceRefresh = false;
   let quotaSnapshot = null;
+  let antigravityQuotaSnapshot = null;
   const priceFile=path.join(root,'prices.json');
   const backend=new LocalBackend(path.join(root,'usage.sqlite'));
   const dashboard=process.argv.includes('--once') ? null :
@@ -123,6 +137,13 @@ async function main() {
       void saveState(previous);
     }
   });
+  const antigravityQuota = new AntigravityQuotaProvider(value => {
+    antigravityQuotaSnapshot = value;
+    if (previous) {
+      previous = { ...previous, antigravityQuota: value };
+      void saveState(previous);
+    }
+  });
   const parentIndex = process.argv.indexOf('--parent-pid');
   const parentPid = parentIndex >= 0 ? Number(process.argv[parentIndex + 1]) : null;
   function parentAlive() {
@@ -130,39 +151,44 @@ async function main() {
     try { process.kill(parentPid, 0); return true; }
     catch (error) { return error.code !== 'ESRCH'; }
   }
-  process.on('SIGTERM', () => { stopping = true; quota.close(); });
-  process.on('exit', () => quota.close());
+  process.on('SIGTERM', () => { stopping = true; quota.close(); antigravityQuota.close(); });
+  process.on('exit', () => { quota.close(); antigravityQuota.close(); });
   while (!stopping && parentAlive()) {
     let config = {};
     try {
       if (fs.existsSync(configFile)) config = JSON.parse(fs.readFileSync(configFile, 'utf8').replace(/^\uFEFF/, ''));
       currentConfig = config;
-      void quota.refresh(config);
-      previous = { ...collect(config,backend,priceFile), quota:quotaSnapshot, baseUrl:dashboard?.url };
+      const force = forceRefresh;
+      forceRefresh = false;
+      void quota.refresh(config, force);
+      void antigravityQuota.refresh(config, force);
+      previous = { ...collect(config,backend,priceFile), quota:quotaSnapshot, antigravityQuota:antigravityQuotaSnapshot, baseUrl:dashboard?.url };
       if (!dashboard && !process.argv.includes('--once')) previous.warnings.push('网页面板启动失败');
       await saveState(previous);
     } catch (error) {
       const safeMessage = error.message;
-      const errorState = { ...(previous || {}), quota: quotaSnapshot, ok: false, error: safeMessage, attemptedAt: new Date().toISOString() };
+      const errorState = { ...(previous || {}), quota: quotaSnapshot, antigravityQuota: antigravityQuotaSnapshot, ok: false, error: safeMessage, attemptedAt: new Date().toISOString() };
       previous = errorState;
       await saveState(errorState);
       if (process.argv.includes('--once')) { console.error(safeMessage); process.exitCode = 1; }
     }
     if (process.argv.includes('--once')) {
-      await quota.refresh(currentConfig);
+      await Promise.all([quota.refresh(currentConfig), antigravityQuota.refresh(currentConfig, true)]);
       quota.close();
+      antigravityQuota.close();
       break;
     }
     // Short waits let menu changes and manual refresh take effect promptly.
     const seconds = [5, 15, 30].includes(Number(config.interval)) ? Number(config.interval) : 5;
     for (let i = 0; i < seconds * 4 && !stopping; i++) {
-      if (!parentAlive()) { stopping = true; quota.close(); break; }
+      if (!parentAlive()) { stopping = true; quota.close(); antigravityQuota.close(); break; }
       const flag = path.join(root, 'refresh.flag');
-      if (fs.existsSync(flag)) { try { fs.unlinkSync(flag); } catch {} void quota.refresh(currentConfig, true); break; }
+      if (fs.existsSync(flag)) { try { fs.unlinkSync(flag); } catch {} forceRefresh = true; break; }
       await new Promise(resolve => setTimeout(resolve, 250));
     }
   }
   quota.close();
+  antigravityQuota.close();
   dashboard?.close();
   backend.close();
 }

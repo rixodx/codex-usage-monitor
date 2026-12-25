@@ -43,10 +43,41 @@ function parseRecord(record, state) {
   };
 }
 
+function nonNegInt(value) {
+  if (value === null || value === undefined || value === '' || typeof value === 'boolean') return 0;
+  const n = Number(value);
+  if (!Number.isSafeInteger(n) || n < 0) throw Error('无效计数');
+  return n;
+}
+
+function parseAntigravityRecord(record, state) {
+  if (!record || typeof record !== 'object') return;
+  if (typeof record.model === 'string' && record.model.trim()) state.model = record.model.trim();
+  const hasTokenField = record.input_tokens !== undefined || record.cache_read_tokens !== undefined || record.output_tokens !== undefined;
+  if (!hasTokenField) return;
+  const time = Date.parse(record.created_at || record.timestamp);
+  if (!Number.isFinite(time)) throw Error('无效时间');
+  const uncached = nonNegInt(record.input_tokens);
+  const cached = nonNegInt(record.cache_read_tokens);
+  const output = nonNegInt(record.output_tokens);
+  const input = uncached + cached;
+  const total = input + output;
+  if (!total) return;
+  return {
+    source: 'antigravity',
+    session_id: state.id,
+    timestamp: new Date(time).toISOString(),
+    model: (typeof record.model === 'string' && record.model.trim()) || state.model || '未知模型',
+    usage: { input, cached_input: cached, cache_write_input: 0, output, reasoning_output: 0, total },
+    day: new Date(time + 28800000).toISOString().slice(0, 10),
+  };
+}
+
 // Process only complete lines. Offsets are bytes, including CRLF and multi-byte UTF-8.
-function readRecords(fd, size, state, emit) {
+function readRecords(fd, size, state, emit, parserKind = 'codex') {
   let position = state.offset, pending = [];
   const block = Buffer.allocUnsafe(256*1024);
+  const isAg = parserKind === 'antigravity';
   while (position < size) {
     const n = fs.readSync(fd,block,0,Math.min(size-position,block.length),position);
     if (!n) throw Error('文件正在改写');
@@ -58,9 +89,16 @@ function readRecords(fd, size, state, emit) {
       const line = pending.length ? Buffer.concat([...pending,part]) : part;
       pending = [];
       state.offset += line.length+1;
-      if (!line.includes('"token_count"') && !line.includes('"turn_context"') && !line.includes('"session_meta"')) continue;
+      if (isAg) {
+        if (!line.includes('tokens') && !line.includes('"model"')) continue;
+      } else {
+        if (!line.includes('"token_count"') && !line.includes('"turn_context"') && !line.includes('"session_meta"')) continue;
+      }
       let event;
-      try { event = parseRecord(JSON.parse(line.toString('utf8').replace(/^\uFEFF/,'')),state); }
+      try {
+        const parsed = JSON.parse(line.toString('utf8').replace(/^\uFEFF/,''));
+        event = isAg ? parseAntigravityRecord(parsed,state) : parseRecord(parsed,state);
+      }
       catch { state.invalid++; continue; }
       if (event) emit(event);
     }
@@ -71,6 +109,30 @@ function readRecords(fd, size, state, emit) {
 function configuredHomes(config) {
   const paths=config.collectionDirectories ?? [process.env.CODEX_HOME || path.join(os.homedir(),'.codex')];
   return [...new Map(paths.map(p=>[homeKey(p),p])).values()];
+}
+
+function configuredAntigravityHomes(config = {}) {
+  if (config.antigravityEnabled === false) return [];
+  let candidates;
+  if (Array.isArray(config.antigravityHomes)) {
+    candidates = config.antigravityHomes;
+  } else if (typeof config.antigravityHome === 'string' && config.antigravityHome.trim()) {
+    candidates = [config.antigravityHome.trim()];
+  } else {
+    const primary = process.env.ANTIGRAVITY_HOME || path.join(os.homedir(), '.gemini', 'antigravity');
+    const cli = path.join(os.homedir(), '.gemini', 'antigravity-cli');
+    candidates = [primary, cli].filter(p => {
+      try { return fs.existsSync(path.join(p, 'brain')); } catch { return false; }
+    });
+  }
+  return [...new Map(candidates.filter(Boolean).map(p => [homeKey(p), p])).values()];
+}
+
+function antigravitySessionId(file) {
+  const parts = file.split(/[\\/]+/);
+  const idx = parts.lastIndexOf('brain');
+  if (idx >= 0 && parts[idx + 1]) return parts[idx + 1];
+  return path.basename(path.dirname(file));
 }
 
 class LocalBackend {
@@ -86,7 +148,7 @@ class LocalBackend {
     this.clear = this.db.prepare('DELETE FROM events WHERE file=?');
     this.query = this.db.prepare('SELECT home,data FROM events WHERE day>=? AND day<? ORDER BY rowid DESC');
   }
-  update(file,home) {
+  update(file,home,parserKind='codex') {
     const stat = fs.statSync(file);
     const old = this.cursor.get(file);
     if (old && old.size===stat.size && old.modified===stat.mtimeMs) return JSON.parse(old.state).invalid;
@@ -99,11 +161,12 @@ class LocalBackend {
         return require('node:crypto').createHash('sha256').update(b).digest('hex');
       };
       const append=saved && stat.size>old.size && saved.tail===tail(saved.offset);
-      const state=append ? saved : {id:path.basename(file),offset:0,invalid:0};
+      const defaultId = parserKind === 'antigravity' ? antigravitySessionId(file) : path.basename(file);
+      const state=append ? saved : {id:defaultId,offset:0,invalid:0};
       this.db.exec('BEGIN IMMEDIATE');
       try {
         if (!append) this.clear.run(file);
-        readRecords(fd,stat.size,state,event=>this.add.run(file,home,event.day,JSON.stringify(event)));
+        readRecords(fd,stat.size,state,event=>this.add.run(file,home,event.day,JSON.stringify(event)),parserKind);
         if (!append && old && (state.invalid || !state.offset)) throw Error('保留旧统计');
         state.tail=tail(state.offset);
         this.save.run(file,stat.size,stat.mtimeMs,JSON.stringify(state));
@@ -122,7 +185,7 @@ class LocalBackend {
         const file=path.join(dir,entry.name);
         if (entry.isDirectory()) walk(file,home);
         else if (entry.isFile() && /\.jsonl$/i.test(entry.name)) {
-          try { invalid+=this.update(file,home); }
+          try { invalid+=this.update(file,home,'codex'); }
           catch (e) {
             if (e.code==='ERR_SQLITE_ERROR') throw e;
             failed++;
@@ -140,15 +203,41 @@ class LocalBackend {
     if (invalid) warnings.push(invalid+' 条日志格式异常');
     return warnings;
   }
-  events({since,until},homes) {
+  scanAntigravity(homes) {
+    let failed=0, invalid=0;
+    for (const home of homes) {
+      const brainDir = path.join(home, 'brain');
+      let entries;
+      try { entries = fs.readdirSync(brainDir, { withFileTypes: true }); }
+      catch (e) { if (e.code !== 'ENOENT') failed++; continue; }
+      for (const entry of entries) {
+        if (!entry.isDirectory()) continue;
+        // Only read transcript.jsonl; never read transcript_full.jsonl to avoid double counting.
+        const file = path.join(brainDir, entry.name, '.system_generated', 'logs', 'transcript.jsonl');
+        if (!fs.existsSync(file)) continue;
+        try { invalid += this.update(file, home, 'antigravity'); }
+        catch (e) {
+          if (e.code === 'ERR_SQLITE_ERROR') throw e;
+          failed++;
+        }
+      }
+    }
+    const warnings=[];
+    if (failed) warnings.push(failed+' 个 Antigravity 日志读取失败，保留已有统计');
+    if (invalid) warnings.push(invalid+' 条 Antigravity 日志格式异常');
+    return warnings;
+  }
+  events({since,until},homes,source='codex') {
     const chosen=new Set(homes.map(homeKey)), seen=new Set(), events=[];
     for (const {home,data} of this.query.iterate(since,until)) {
       if (!chosen.has(homeKey(home)) || seen.has(data)) continue;
+      const parsed=JSON.parse(data);
+      if ((parsed.source || 'codex') !== source) continue;
       seen.add(data);
-      events.push({...JSON.parse(data),codex_home:home});
+      events.push({...parsed,codex_home:home});
     }
     return events;
   }
   close() { this.db.close(); }
 }
-module.exports={LocalBackend,configuredHomes,parseRecord};
+module.exports={LocalBackend,configuredHomes,configuredAntigravityHomes,parseRecord,parseAntigravityRecord};
